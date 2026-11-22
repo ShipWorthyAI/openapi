@@ -611,6 +611,32 @@ test("type flags reach types.ts when another plugin produces it", async (context
   );
 });
 
+test("type flags reach wire-types.ts", async (context) => {
+  const { expect } = context;
+  const cli = setup(context, reservations());
+
+  await cli.ok(
+    "generate",
+    "tanstack-query",
+    "-i",
+    "a.json",
+    "-o",
+    "out/reservations",
+    "--camel-case",
+    "--wire-types",
+    "--root-types",
+    "--export-type",
+  );
+
+  const wire = cli.read("out/reservations/wire-types.ts");
+  expect(wire).toContain("party_size: number;");
+  expect(wire).toContain("export type components = {");
+
+  expect(wire).toContain('export type Reservation = components["schemas"]["Reservation"];');
+
+  expect(wire).toContain('export type UpdateReservation = operations["updateReservation"];');
+});
+
 test("stamps do not depend on where the document lives", async (context) => {
   const { expect } = context;
   const cli = setup(context);
