@@ -1,5 +1,15 @@
 # @shipworthy/openapi-zod
 
+## 1.1.1
+
+### Patch Changes
+
+- 0a3adaf: Publish TypeScript sources with source maps and declaration maps, so go-to-definition and stack traces resolve to the original code. All `@shipworthy/openapi-*` packages now share one version number.
+- Updated dependencies [0a3adaf]
+  - @shipworthy/openapi-generator@1.1.1
+  - @shipworthy/openapi-transformer@1.1.1
+  - @shipworthy/openapi-typescript@1.1.1
+
 ## 1.1.0
 
 ### Minor Changes
