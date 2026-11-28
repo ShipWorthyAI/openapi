@@ -1,5 +1,11 @@
 # @shipworthy/openapi-fetch
 
+## 1.1.1
+
+### Patch Changes
+
+- 0a3adaf: Publish TypeScript sources with source maps and declaration maps, so go-to-definition and stack traces resolve to the original code. All `@shipworthy/openapi-*` packages now share one version number.
+
 ## 1.0.2
 
 ### Patch Changes

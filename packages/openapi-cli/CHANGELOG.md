@@ -1,5 +1,20 @@
 # @shipworthy/openapi-cli
 
+## 1.1.1
+
+### Patch Changes
+
+- 0a3adaf: Publish TypeScript sources with source maps and declaration maps, so go-to-definition and stack traces resolve to the original code. All `@shipworthy/openapi-*` packages now share one version number.
+- Updated dependencies [0a3adaf]
+  - @shipworthy/openapi-generator@1.1.1
+  - @shipworthy/openapi-overlay@1.1.1
+  - @shipworthy/openapi-parser@1.1.1
+  - @shipworthy/openapi-standard-schema@1.1.1
+  - @shipworthy/openapi-tanstack-query@1.1.1
+  - @shipworthy/openapi-typescript@1.1.1
+  - @shipworthy/openapi-validator@1.1.1
+  - @shipworthy/openapi-zod@1.1.1
+
 ## 1.1.0
 
 ### Minor Changes
