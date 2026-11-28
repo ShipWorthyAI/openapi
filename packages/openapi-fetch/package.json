@@ -22,7 +22,8 @@
     "directory": "packages/openapi-fetch"
   },
   "files": [
-    "dist"
+    "dist",
+    "src"
   ],
   "type": "module",
   "exports": {

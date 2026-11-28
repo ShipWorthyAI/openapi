@@ -11,7 +11,8 @@
     "openapi": "./src/bin.ts"
   },
   "files": [
-    "dist"
+    "dist",
+    "src"
   ],
   "type": "module",
   "exports": {

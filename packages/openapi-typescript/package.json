@@ -20,7 +20,8 @@
     "directory": "packages/openapi-typescript"
   },
   "files": [
-    "dist"
+    "dist",
+    "src"
   ],
   "type": "module",
   "imports": {

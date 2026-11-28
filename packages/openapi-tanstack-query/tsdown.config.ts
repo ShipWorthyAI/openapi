@@ -4,7 +4,8 @@ const shared = {
   target: "es2022",
   fixedExtension: false,
   clean: false,
-  dts: true,
+  dts: { sourcemap: true },
+  sourcemap: true,
 } as const;
 
 export default defineConfig([
