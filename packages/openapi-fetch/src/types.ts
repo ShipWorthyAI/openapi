@@ -163,6 +163,14 @@ export interface MiddlewareRequestInput {
   readonly body: unknown;
 }
 
+/** What `onRequestInit` returns: the request input, and optionally where and how long to send it. */
+export interface MiddlewareRequestInitResult extends MiddlewareRequestInput {
+  /** Base URL for this request, in place of the client's or the caller's. */
+  readonly baseUrl?: string;
+  /** Signal for this request, in place of the client's or the caller's. */
+  readonly signal?: AbortSignal;
+}
+
 export interface MiddlewareRequestInitParams {
   readonly schemaPath: string;
   readonly method: string;
@@ -212,7 +220,7 @@ export interface MiddlewareResultParams extends MiddlewareCallbackParams {
 
 type MiddlewareOnRequestInit = (
   options: MiddlewareRequestInitParams,
-) => void | MiddlewareRequestInput | Promise<MiddlewareRequestInput | void>;
+) => void | MiddlewareRequestInitResult | Promise<MiddlewareRequestInitResult | void>;
 
 type MiddlewareOnRequest = (
   options: MiddlewareCallbackParams,

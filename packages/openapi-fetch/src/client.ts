@@ -67,7 +67,7 @@ export default function createClient<Paths extends {}, Media extends MediaType =
   let {
     baseUrl = "",
     Request: CustomRequest = globalThis.Request,
-    fetch: baseFetch = globalThis.fetch,
+    fetch: baseFetch,
     querySerializer: globalQuerySerializer,
     bodySerializer: globalBodySerializer,
     pathSerializer: globalPathSerializer,
@@ -105,7 +105,9 @@ export default function createClient<Paths extends {}, Media extends MediaType =
   ): Promise<MiddlewareResult> {
     const {
       baseUrl: localBaseUrl,
-      fetch = baseFetch,
+      // The global fetch is read for each request, so one replaced after the client was
+      // created is used.
+      fetch = baseFetch ?? globalThis.fetch,
       Request = CustomRequest,
       headers,
       params: initialParams = {},
@@ -156,6 +158,8 @@ export default function createClient<Paths extends {}, Media extends MediaType =
     let options: MergedOptions | undefined;
     let params = initialParams;
     let body = initialBody;
+    // Set by an onRequestInit hook, in place of the signal the caller or client passed.
+    let signal: AbortSignal | undefined;
 
     if (finalMiddlewares.length) {
       id = randomID();
@@ -192,6 +196,13 @@ export default function createClient<Paths extends {}, Media extends MediaType =
 
             params = result.params;
             body = result.body;
+            signal = result.signal ?? signal;
+
+            if (result.baseUrl !== undefined) {
+              finalBaseUrl = removeTrailingSlash(result.baseUrl);
+              // Later hooks see the base URL the request will use.
+              options = Object.freeze({ ...options, baseUrl: finalBaseUrl });
+            }
           }
         }
       }
@@ -242,6 +253,7 @@ export default function createClient<Paths extends {}, Media extends MediaType =
       redirect: "follow",
       ...baseOptions,
       ...init,
+      ...(signal ? { signal } : {}),
       body: serializedBody as BodyInit | undefined,
       headers: finalHeaders,
     };

@@ -28,6 +28,7 @@ export type {
   Middleware,
   MiddlewareCallbackParams,
   MiddlewareRequestInitParams,
+  MiddlewareRequestInitResult,
   MiddlewareRequestInput,
   MiddlewareRequestParams,
   MiddlewareResult,

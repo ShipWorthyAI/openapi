@@ -186,6 +186,68 @@ describe("client", () => {
     expect(events).toEqual(["init", "request", "fetch", "response", "result"]);
   });
 
+  it("sends a request to the base URL and with the signal an onRequestInit hook returns", async () => {
+    const controller = new AbortController();
+
+    const fetch = vi.fn(async (request: Request) => {
+      expect(request.url).toBe("https://other.test/items/1");
+      expect(await request.json()).toEqual({ name: "item" });
+      expect(request.signal.aborted).toBe(false);
+      controller.abort();
+      expect(request.signal.aborted).toBe(true);
+      return Response.json({ ok: true });
+    });
+
+    const client = createClient<BodyPaths>({ baseUrl: "https://api.test", fetch });
+    const baseUrls: string[] = [];
+
+    client.use(
+      {
+        onRequestInit({ input, options }) {
+          baseUrls.push(options.baseUrl);
+          return { ...input, baseUrl: "https://other.test/", signal: controller.signal };
+        },
+      },
+      {
+        // Returning the input alone keeps what the earlier hook set.
+        onRequestInit({ input, options }) {
+          baseUrls.push(options.baseUrl);
+          return input;
+        },
+        onRequest({ options }) {
+          baseUrls.push(options.baseUrl);
+        },
+      },
+    );
+
+    await client.POST("/items/{id}", {
+      params: { path: { id: "1" } },
+      body: { name: "item" },
+      signal: new AbortController().signal,
+    });
+
+    expect(baseUrls).toEqual(["https://api.test", "https://other.test", "https://other.test"]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the caller's signal when an onRequestInit hook returns none", async () => {
+    const controller = new AbortController();
+
+    const fetch = vi.fn(async (request: Request) => {
+      expect(request.url).toBe("https://api.test/session");
+      controller.abort();
+      expect(request.signal.aborted).toBe(true);
+      return Response.json({ ok: true });
+    });
+
+    const client = createClient<TestPaths>({ baseUrl: "https://api.test", fetch });
+
+    client.use({ onRequestInit: ({ input }) => ({ ...input, signal: undefined }) });
+    await client.GET("/session", { signal: controller.signal });
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["synthetic", "recovered"] as const)(
     "runs result hooks for %s responses without replacing the Response",
     async (source) => {
@@ -622,6 +684,21 @@ describe("client", () => {
       expect.any(CustomRequest),
       runtime.process?.versions?.undici ? extension : undefined,
     );
+  });
+
+  it("uses a global fetch replaced after the client was created", async () => {
+    const client = createClient<TestPaths>({ baseUrl: "https://api.test" });
+    const response = Response.json({ ok: true });
+    const fetch = vi.fn(async () => response);
+
+    vi.stubGlobal("fetch", fetch);
+
+    try {
+      expect(await client.GET("/session")).toEqual({ data: { ok: true }, response });
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("forwards abort reasons through native fetch and allows onError recovery", async () => {
