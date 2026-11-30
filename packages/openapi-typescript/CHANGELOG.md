@@ -1,5 +1,14 @@
 # @shipworthy/openapi-typescript
 
+## 1.1.2
+
+### Patch Changes
+
+- 22701d4: Let an `onRequestInit` hook return `baseUrl` and `signal` with the request input, to send one request to another base URL or give it a timeout without rebuilding the `Request` in a custom `fetch`. Leaving either out keeps the client's or the caller's, so query cancellation still works. The client also reads `globalThis.fetch` for each request instead of when it is created, so a `fetch` replaced later, such as by MSW, is used without passing a `fetch` option.
+- Updated dependencies [22701d4]
+  - @shipworthy/openapi-generator@1.1.2
+  - @shipworthy/openapi-transformer@1.1.2
+
 ## 1.1.1
 
 ### Patch Changes

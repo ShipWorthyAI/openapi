@@ -1,6 +1,6 @@
 {
   "name": "@shipworthy/openapi-overlay",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Apply versioned OpenAPI Overlay documents with Effect.",
   "license": "MIT",
   "repository": {
