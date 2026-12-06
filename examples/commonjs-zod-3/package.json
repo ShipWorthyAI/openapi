@@ -1,0 +1,24 @@
+{
+  "name": "@shipworthy/example-commonjs-zod-3",
+  "private": true,
+  "description": "A React Native style app on Zod 3: CommonJS, TypeScript 5.0 pinned by an npm override, NodeNext resolution, and npm's legacy peer dependency handling.",
+  "scripts": {
+    "verify": "openapi generate tanstack-query zod -i openapi.json -o src/generated/pets --camel-case --wire-types --validation-middleware --zod-version 3 && tsc -p tsconfig.json && tsc -p tsconfig.bundler.json && tsc -p tsconfig.build.json && node runtime.cjs"
+  },
+  "dependencies": {
+    "@shipworthy/openapi-tanstack-query": "*",
+    "@tanstack/react-query": "5.59.0",
+    "react": "18.2.0",
+    "zod": "3.23.8"
+  },
+  "devDependencies": {
+    "@shipworthy/openapi-cli": "*",
+    "@shipworthy/openapi-typescript": "*",
+    "@shipworthy/openapi-zod": "*",
+    "@types/react": "18.3.3",
+    "typescript": "5.0.4"
+  },
+  "overrides": {
+    "typescript": "5.0.4"
+  }
+}

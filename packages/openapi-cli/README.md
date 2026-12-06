@@ -33,7 +33,7 @@ The generated files import packages at runtime, so your application needs those 
 | Generated file               | Imports                                                                                                                                       |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `types.ts` (TypeScript)      | nothing (types only)                                                                                                                          |
-| `zod-schema.ts` (Zod)        | `zod` (v4; the generator is built against `zod@4.6.7`) and `./types`                                                                          |
+| `zod-schema.ts` (Zod)        | `zod` and `./types`. Zod 4 output needs `zod@4.6.7`. With `--zod-version 3` it needs `zod@^3.23.8`.                                           |
 | `standard-schema.ts`         | `effect` (`4.1.4`)                                                                                                                            |
 | `client.ts` (TanStack Query) | `@shipworthy/openapi-tanstack-query` (a runtime dependency), which peers on `@tanstack/react-query@^5.104.1` and `react@^18.0.0 \|\| ^19.0.0` |
 
@@ -233,7 +233,7 @@ ERROR
 Runs one or more generator plugins against one OpenAPI document and writes one file per plugin into an output directory.
 
 ```text
-openapi generate <plugins...> [-i <input>] [--overlay <overlay> [--remove-unused-components]] [-o <dir>] [--name <name>] [--camel-case] [--wire-types] [--validation-middleware] [--check] [type flags]
+openapi generate <plugins...> [-i <input>] [--overlay <overlay> [--remove-unused-components]] [-o <dir>] [--name <name>] [--camel-case] [--wire-types] [--validation-middleware] [--zod-version <3|4>] [--check] [type flags]
 ```
 
 ```sh
@@ -273,6 +273,7 @@ Pass at least one plugin. Each plugin writes one file with a fixed name:
 | `--camel-case`               | boolean                              | `false`                            | Spell snake_case field and parameter names in camelCase in every generated file. See [camelCase and wire types](#camelcase-and-wire-types).                                                                                                   |
 | `--wire-types`               | boolean                              | `false`                            | Also write `wire-types.ts`: the same types as `types.ts` with the API's field names. Requires `--camel-case` and a plugin that writes `types.ts`.                                                                                             |
 | `--validation-middleware`    | boolean                              | `false`                            | Also export openapi-fetch `onRequestValidation` and `onResponseValidation` middleware from `zod-schema.ts` and `standard-schema.ts`. Plugins without middleware ignore it. See [Validation middleware](#validation-middleware).               |
+| `--zod-version`              | `3` or `4`                           | `4`                                | Zod major version `zod-schema.ts` targets. `3` writes plain Zod 3 schemas for packages that use Zod 3. Requires `zod`. See the [zod plugin](../openapi-zod/README.md#zod-3-output).                                                           |
 | `--check`                    | boolean                              | `false`                            | Writes nothing. Compares every generated file with the existing file in `--output` and exits `1` when any differs or is missing. Requires `--output`.                                                                                         |
 | type flags                   | boolean                              | `false` (`--array-length`: `true`) | See the next table. They apply to `types.ts` and `wire-types.ts` and are ignored when neither is generated.                                                                                                                                   |
 
@@ -364,6 +365,8 @@ openapi generate typescript -i openapi.yaml --overlay types.overlay.yaml -o src/
 #### `zod` output (`zod-schema.ts`)
 
 The file imports `zod` and `type { components, operations } from "./types"`. It exports one validator per component schema, typed as `z.ZodType<components["schemas"][Name]>`, plus `<operationId>RequestBody` validators for request bodies. During generation, Zod is resolved from the output directory and must be `zod@4.6.7`.
+
+With `--zod-version 3`, the file holds plain Zod 3 schemas such as `z.object({ ... })` instead, and the Zod found from the output directory must satisfy `^3.23.8`. Use it in a package that depends on Zod 3. See [Zod 3 output](../openapi-zod/README.md#zod-3-output).
 
 ```ts
 import { Pet } from "./generated/pets/zod-schema";
@@ -465,7 +468,7 @@ Every generated file starts with a stamped header:
 
 The stamp is `<generator package>@<generator version>:<sha256>`. The hash covers the document text. It does not depend on the document's location, so reading the same document from stdin, another path, or a URL gives the same stamp. With `--overlay`, the hash covers the overlaid document, serialized as `openapi overlay` writes it, so changing the input or the overlay changes the stamp.
 
-Files generated with `--camel-case` add a `Field casing: camelCase` line after the stamp, and their hash covers the document text plus the casing setting, so toggling the flag changes the stamp. `wire-types.ts` never has the casing line and always uses the plain hash.
+Files generated with `--camel-case` add a `Field casing: camelCase` line after the stamp, and their hash covers the document text plus the casing setting, so toggling the flag changes the stamp. `wire-types.ts` never has the casing line and always uses the plain hash. A `zod-schema.ts` generated with `--zod-version 3` adds a `Zod: 3` line, and its hash covers that setting too.
 
 ## Programmatic use
 
@@ -534,10 +537,11 @@ When `generate` fails validation or any file fails to generate, nothing is writt
 - Commands:
   - `openapi overlay <input> --overlay <overlay> -o <output> [--remove-unused-components]`: bundles and upgrades first, then applies actions using the declared Overlay 1.0 or 1.1 version and writes JSON. The optional flag prunes paths without operations and unreachable components after overlaying.
   - `openapi lint [--strict] <input>`: exits 1 only on errors such as duplicate `operationId`. `--strict` also fails on every `error`-severity `oas` rule and on syntax errors.
-  - `openapi generate <plugins...> [-i <input>] [--overlay <overlay> [--remove-unused-components]] [-o <dir>] [--name <name>] [--camel-case] [--wire-types] [--validation-middleware] [--check] [type flags]`: one command runs any number of plugins against one document. Plugin order does not matter. `--overlay` bundles the input and applies an overlay first (as `openapi overlay` does); `--remove-unused-components` then prunes it and requires `--overlay`. Nothing is written if any file fails to generate.
+  - `openapi generate <plugins...> [-i <input>] [--overlay <overlay> [--remove-unused-components]] [-o <dir>] [--name <name>] [--camel-case] [--wire-types] [--validation-middleware] [--zod-version <3|4>] [--check] [type flags]`: one command runs any number of plugins against one document. Plugin order does not matter. `--overlay` bundles the input and applies an overlay first (as `openapi overlay` does); `--remove-unused-components` then prunes it and requires `--overlay`. Nothing is written if any file fails to generate.
 - `generate` plugin → file in the `-o` directory: `typescript` → `types.ts`, `zod` → `zod-schema.ts`, `tanstack-query` → `client.ts`, `standard-schema` → `standard-schema.ts`. `types.ts` is also written (once) when `zod` or `tanstack-query` is selected. `tanstack-query` names its exports after `--name`, which defaults to the output directory's basename.
 - `--camel-case` applies to every generated file. `--wire-types` (requires `--camel-case` and a plugin that writes `types.ts`) also writes `wire-types.ts` with the API's field names.
 - `--validation-middleware` also exports openapi-fetch `onRequestValidation` and `onResponseValidation` middleware from `zod-schema.ts` and `standard-schema.ts`. Plugins without middleware ignore it. They throw `OpenApiValidationError` for JSON bodies that do not match the document.
+- `--zod-version 3` (default `4`) makes `zod-schema.ts` plain Zod 3 schemas for a package on `zod@^3.23.8`. It requires the `zod` plugin.
 - `generate` reads stdin when `-i` is omitted and writes the single generated file to stdout when `-o` is omitted. `--check` (requires `-o`) writes nothing and exits 1 when any generated file differs or is missing. Every run regenerates every file; there is no cache and no `--force`.
 - Each `generate` plugin needs its optional peer package installed: `@shipworthy/openapi-typescript` (also required by `zod` and `tanstack-query`), `@shipworthy/openapi-zod`, `@shipworthy/openapi-tanstack-query`, and `@shipworthy/openapi-standard-schema`.
 - Do not edit generated files by hand. Re-run the command instead.

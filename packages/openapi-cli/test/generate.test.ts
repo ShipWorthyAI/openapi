@@ -14,8 +14,15 @@ import { test, type TestContext } from "vitest";
 import { serve, workspace } from "./cli.ts";
 
 // The zod generator requires the exact zod version in its peerDependencies.
-const requiredZod: string = createRequire(import.meta.url)("../../openapi-zod/package.json")
+const peerZod: string = createRequire(import.meta.url)("../../openapi-zod/package.json")
   .peerDependencies.zod;
+
+// The peer range lists one alternative per supported major, such as `^3.23.8 || 4.6.7`.
+const requiredZod =
+  peerZod
+    .split("||")
+    .map((alternative) => alternative.trim())
+    .find((alternative) => alternative.startsWith("4.")) ?? "";
 
 const stampLine = /^ \* (@shipworthy\/openapi-typescript@\S+:[0-9a-f]{64})$/m;
 

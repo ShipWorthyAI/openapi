@@ -1,6 +1,6 @@
 # @shipworthy/openapi-zod
 
-Generate [Zod 4](https://zod.dev) validators from an OpenAPI 3.1 document. Every schema in `components.schemas` becomes a named export. Every operation with a JSON request body gets a `<operationId>RequestBody` export. Each validator is typed against the TypeScript types that `@shipworthy/openapi-typescript` generates into a sibling `types.ts`, so `.parse()` returns the same types the rest of your client uses. Use this package when you want runtime validation of request payloads or component shapes with Zod. It is a generator plugin. Most users run it through the `openapi` CLI (`@shipworthy/openapi-cli`), which also writes the `types.ts` it depends on. You can also call it from code on a model produced by `@shipworthy/openapi-transformer`. If you don't want to depend on Zod, the sibling `@shipworthy/openapi-standard-schema` generates Standard Schema validators instead.
+Generate [Zod](https://zod.dev) validators from an OpenAPI 3.1 document, for Zod 4 by default or for Zod 3 with `--zod-version 3`. Every schema in `components.schemas` becomes a named export. Every operation with a JSON request body gets a `<operationId>RequestBody` export. Each validator is typed against the TypeScript types that `@shipworthy/openapi-typescript` generates into a sibling `types.ts`, so `.parse()` returns the same types the rest of your client uses. Use this package when you want runtime validation of request payloads or component shapes with Zod. It is a generator plugin. Most users run it through the `openapi` CLI (`@shipworthy/openapi-cli`), which also writes the `types.ts` it depends on. You can also call it from code on a model produced by `@shipworthy/openapi-transformer`. If you don't want to depend on Zod, the sibling `@shipworthy/openapi-standard-schema` generates Standard Schema validators instead.
 
 ## Installation
 
@@ -14,13 +14,15 @@ The generator checks schemas with `zod`, and the generated file imports it. It i
 bun add zod@4.6.7
 ```
 
+A package that uses Zod 3 keeps its Zod and generates with `--zod-version 3` instead. See [Zod 3 output](#zod-3-output).
+
 Requirements:
 
-- **Zod 4.6.7.** The generated code calls `z.fromJSONSchema` and `z.compile`. `fromJSONSchema` is experimental in Zod, so the package pins `zod@4.6.7`. Use the same version in your app.
+- **Zod 4.6.7, or Zod 3.** By default the generated code calls `z.fromJSONSchema` and `z.compile`. `fromJSONSchema` is experimental in Zod, so the package pins `zod@4.6.7`. Use the same version in your app. With `--zod-version 3` the generated code is plain Zod 3 schemas and needs `zod@^3.23.8`.
 - **Node.js `>=22.19.0` or Bun.** The package ships compiled JavaScript and `.d.ts` declarations in `dist/`, so no TypeScript loader or bundler is needed. The `openapi` CLI runs on Node.js or Bun (`bunx --bun @shipworthy/openapi-cli ...`).
 - **ESM only.** The package sets `"type": "module"` and has a single `.` export. There is no CommonJS build.
-- **Peer dependency.** `zod` `4.6.7`. npm 7+ installs peers automatically, but install it explicitly as shown above.
-- **Workspace resolution.** The CLI looks for an installed Zod from the output directory upward. If none is installed there, it uses the generator's installation; Bun's global auto-install cache does not count as an installed package. A different installed version fails with the found version and resolved path before schema compilation. Install `zod@4.6.7` in the package that will import the generated file.
+- **Peer dependency.** `zod` `^3.23.8 || 4.6.7`. Install the version your output targets explicitly, as shown above.
+- **Workspace resolution.** The CLI looks for an installed Zod from the output directory upward. If none is installed there, it uses the generator's installation; Bun's global auto-install cache does not count as an installed package. A different installed version fails with the found version and resolved path before schema compilation. Install `zod@4.6.7` in the package that will import the generated file. With `--zod-version 3`, a Zod found from the output directory must satisfy `^3.23.8`.
 - **Installed dependencies.** The package installs `effect`, `@shipworthy/openapi-generator`, `@shipworthy/openapi-transformer`, and `@shipworthy/openapi-typescript`.
 
 Install `@shipworthy/openapi-cli` only if you use the CLI. For programmatic examples, also install the packages you import directly (`@shipworthy/openapi-generator`, `@shipworthy/openapi-transformer`, and `@effect/platform-node` as needed).
@@ -104,16 +106,17 @@ result.success; // false: name has minLength 1
 The command comes from `@shipworthy/openapi-cli`. The `zod` plugin writes `zod-schema.ts` and the `types.ts` it imports into the output directory:
 
 ```text
-openapi generate zod [-i <input>] -o <dir> [--camel-case] [--wire-types] [--validation-middleware] [--check] [TypeScript flags]
+openapi generate zod [-i <input>] -o <dir> [--camel-case] [--wire-types] [--validation-middleware] [--zod-version <3|4>] [--check] [TypeScript flags]
 ```
 
-| Flag                      | Type    | Default  | Description                                                                                                                          |
-| ------------------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `--input`, `-i`           | string  | stdin    | OpenAPI schema file path or URL (`http:`, `https:`, `file:`). JSON or YAML. Globs (`*`) are rejected with `Globbing is unsupported.` |
-| `--output`, `-o`          | string  | required | Output directory. Receives `zod-schema.ts` and `types.ts`. Required because the run writes two files.                                |
-| `--camel-case`            | boolean | `false`  | Generate camelCase `types.ts` and camelCase validators. See [camelCase](#camelcase).                                                 |
-| `--validation-middleware` | boolean | `false`  | Also export openapi-fetch validation middleware. See [Validation middleware](#validation-middleware).                                |
-| `--check`                 | boolean | `false`  | Write nothing; exit 1 when `zod-schema.ts` or `types.ts` differs from the generated output or is missing.                            |
+| Flag                      | Type       | Default  | Description                                                                                                                          |
+| ------------------------- | ---------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `--input`, `-i`           | string     | stdin    | OpenAPI schema file path or URL (`http:`, `https:`, `file:`). JSON or YAML. Globs (`*`) are rejected with `Globbing is unsupported.` |
+| `--output`, `-o`          | string     | required | Output directory. Receives `zod-schema.ts` and `types.ts`. Required because the run writes two files.                                |
+| `--camel-case`            | boolean    | `false`  | Generate camelCase `types.ts` and camelCase validators. See [camelCase](#camelcase).                                                 |
+| `--validation-middleware` | boolean    | `false`  | Also export openapi-fetch validation middleware. See [Validation middleware](#validation-middleware).                                |
+| `--zod-version`           | `3` or `4` | `4`      | Zod major version the validators target. See [Zod 3 output](#zod-3-output).                                                          |
+| `--check`                 | boolean    | `false`  | Write nothing; exit 1 when `zod-schema.ts` or `types.ts` differs from the generated output or is missing.                            |
 
 The TypeScript generator flags, such as `--no-array-length`, `--enum`, and `--root-types`, apply to `types.ts`. The `zod` plugin can be combined with other plugins in one run, for example `openapi generate zod tanstack-query -i openapi.json -o src/generated/hotels`, which writes one shared `types.ts`. See the [CLI reference](../openapi-cli/README.md#openapi-generate-plugins) for every flag, including `--wire-types`.
 
@@ -134,7 +137,7 @@ Generated file header:
  */
 ```
 
-The stamp line is `<package>@<version>:<sha256 of the input file contents>`. With `--camel-case`, a `Field casing: camelCase` line follows the stamp, and the hash also covers the casing setting.
+The stamp line is `<package>@<version>:<sha256 of the input file contents>`. With `--camel-case`, a `Field casing: camelCase` line follows the stamp, and the hash also covers the casing setting. `--zod-version 3` adds a `Zod: 3` line the same way.
 
 On failure the command prints `ERROR` and the message, then exits with code 1. Neither `zod-schema.ts` nor `types.ts` is written. Example:
 
@@ -162,6 +165,7 @@ import {
   operationRoutes,
   ZodGenerationError,
   type ZodSource,
+  type ZodVersion,
   type OperationRoute,
   type HttpMethod,
 } from "@shipworthy/openapi-zod";
@@ -181,6 +185,7 @@ The generator plugin. `Generator` is from `@shipworthy/openapi-generator`. `gene
 - `outputPath?: string`: resolve Zod from the generated file's location. Without it, Zod is resolved from the generator's installation.
 - `camelCase?: boolean`: rename snake_case properties to camelCase. See [camelCase](#camelcase). Default `false`.
 - `validationMiddleware?: boolean`: also export openapi-fetch validation middleware. See [Validation middleware](#validation-middleware). Default `false`.
+- `zodVersion?: 3 | 4`: the Zod major version the validators target. See [Zod 3 output](#zod-3-output). Default `4`.
 
 It then runs `operationRoutes(model)` followed by `zodSources(model, routes, options)`. Options of the wrong type fail with `ZodGenerationError` (`#: Invalid generator options`). Unknown option keys are ignored. The CLI loads this export by name (`exportName: "zod"`).
 
@@ -231,6 +236,7 @@ const zodSources: (
     readonly outputPath?: string;
     readonly camelCase?: boolean;
     readonly validationMiddleware?: boolean;
+    readonly zodVersion?: 3 | 4;
   },
 ) => Effect<ZodSource, ZodGenerationError>;
 ```
@@ -265,6 +271,7 @@ Maps `operationId → [METHOD, path]` in document order. The returned object has
 
 ```ts
 type ZodSource = string; // the generated module source
+type ZodVersion = 3 | 4; // the Zod major version the generated module imports
 type HttpMethod = "GET" | "PUT" | "POST" | "DELETE" | "OPTIONS" | "HEAD" | "PATCH" | "TRACE";
 type OperationRoute = readonly [HttpMethod, string]; // [method, path]
 ```
@@ -303,6 +310,54 @@ export declare const createBookingRequestBody: z.ZodType<
 Use `.parse` or `.safeParse` to validate application input. Keep the generated module next to
 `types.ts`. Parsing does not fill in defaults. Unsupported conversions fail during generation
 with the affected export name and validation error.
+
+### Zod 3 output
+
+Pass `--zod-version 3` (or `zodVersion: 3`) when the package that owns the generated file uses
+Zod 3. The exports, their names, and their types stay the same. Only the way each validator is
+built changes:
+
+```sh
+openapi generate zod -i ./openapi.json -o ./src/generated/hotels --zod-version 3
+```
+
+```ts
+import * as z from "zod";
+import type { components, operations } from "./types";
+
+export const Guest = z
+  .object({
+    name: z.string().min(1),
+    email: z.string().email().optional(),
+    rooms: z.number().int().min(1).optional(),
+  })
+  .passthrough() as z.ZodTypeAny as z.ZodType<components["schemas"]["Guest"]>;
+```
+
+- **Plain schemas.** Each validator is a Zod 3 expression. The file does not call
+  `z.fromJSONSchema` or `z.compile`, and it holds no JSON Schema.
+- **References.** A component references another by its export. A component declared later in
+  the file, or itself, is reached through `z.lazy`, so recursive schemas work.
+- **Zod version.** The generated file needs `zod@^3.23.8`. When a Zod is installed for the output
+  directory, generation fails unless it satisfies that range. Generation does not load Zod 3.
+- **Same behavior.** The validators accept and reject the same input as the Zod 4 output, with
+  the differences below. Unknown object keys are kept, and parsing does not fill in defaults.
+- **Helpers.** Zod 3 has no built-in check for `oneOf`, `patternProperties`, `propertyNames`,
+  `minProperties`, `maxProperties`, `uniqueItems`, `contains`, or `prefixItems` with optional
+  trailing items. The file declares a small module-local helper for each one it uses.
+- **Validation middleware.** `--validation-middleware` works the same way. `error` is a Zod 3
+  `ZodError`.
+
+Differences from the Zod 4 output:
+
+- **Issues.** `issues` are Zod 3 issues, so their codes and fields follow Zod 3.
+- **Formats.** String formats use Zod 3's own checks, which can differ in detail. For example,
+  `uuid` accepts any version and variant digits.
+- **Unsupported formats.** `hostname`, `mac`, `cidr`, `cidr-v6`, `base64url`, `e164`,
+  `credit_card`, `iban`, `jwt`, `xid`, and `ksuid` fail generation, because Zod 3.23 cannot
+  validate them.
+- **Enum and const values.** Only strings, numbers, booleans, and `null` are supported.
+- **Annotations.** `description` is kept through `.describe()`. Other annotations are dropped.
 
 ### Validation middleware
 
@@ -381,26 +436,30 @@ Generated files use extensionless `./types` imports and expect TypeScript `modul
 
 Generation fails with `ZodGenerationError` when it finds any of the following:
 
-| Condition                                                                                       | Message (abridged)                                                             |
-| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| Model `openapi` not `3.1.x`                                                                     | `Zod generation requires OpenAPI 3.1`                                          |
-| `jsonSchemaDialect` set, or top-level `$defs`                                                   | `Zod generation does not support custom dialects or top-level $defs`           |
-| Any keyword not listed above, e.g. `if`/`then`/`else`, `unevaluatedProperties`                  | `<path>: Unsupported keyword <key>`                                            |
-| A discriminated union branch without a component schema `$ref`                                  | `<path>: Discriminator branch requires a component schema reference`           |
-| An implicit branch name claimed by an explicit mapping to another branch                        | `<path>: Discriminator branch has no unique value`                             |
-| A mapped component that is neither an object nor an `allOf` schema                              | `<path>: Unsupported discriminator target`                                     |
-| `$ref` not pointing to `#/components/schemas/…`                                                 | `<path>: Unsupported schema reference <ref>`                                   |
-| Non-annotation keywords next to `$ref`                                                          | `<path>: Zod does not preserve <key> alongside $ref`                           |
-| Constraint keywords without `type` (except `enum`, `const`, `allOf`, `anyOf`, `oneOf`)          | `<path>: Constraints without a type are not supported by Zod`                  |
-| Array-form `items` (tuples)                                                                     | `<path>: Tuple items require prefixItems`                                      |
-| Any other `not` form                                                                            | `<path>: Unsupported not constraint`                                           |
-| Request body with more than one media type, or no `application/json`                            | `<METHOD> <path>: Request bodies require a single application/json media type` |
-| JSON request body without a schema                                                              | `<METHOD> <path>: Request body has no schema`                                  |
-| Any operation without `operationId`; duplicate ids; ids `__proto__`/`constructor`/`prototype`   | `Missing operationId` / `Duplicate operationId` / `Unsupported operationId`    |
-| Component name that is not a valid JS identifier, is a reserved word, or is `z` / `definitions` | `<name>: Cannot emit this name as a schema export`                             |
-| Component name equal to some `<operationId>RequestBody`                                         | `<name>: Duplicate schema export`                                              |
-| With `camelCase: true`, two property names that become the same camelCase name                  | `<path>: <a> and <b> both become <camelName>`                                  |
-| Zod cannot convert the schema                                                                   | `<ExportName>: <Zod error message>`                                            |
+| Condition                                                                                       | Message (abridged)                                                                             |
+| ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Model `openapi` not `3.1.x`                                                                     | `Zod generation requires OpenAPI 3.1`                                                          |
+| `jsonSchemaDialect` set, or top-level `$defs`                                                   | `Zod generation does not support custom dialects or top-level $defs`                           |
+| Any keyword not listed above, e.g. `if`/`then`/`else`, `unevaluatedProperties`                  | `<path>: Unsupported keyword <key>`                                                            |
+| A discriminated union branch without a component schema `$ref`                                  | `<path>: Discriminator branch requires a component schema reference`                           |
+| An implicit branch name claimed by an explicit mapping to another branch                        | `<path>: Discriminator branch has no unique value`                                             |
+| A mapped component that is neither an object nor an `allOf` schema                              | `<path>: Unsupported discriminator target`                                                     |
+| `$ref` not pointing to `#/components/schemas/…`                                                 | `<path>: Unsupported schema reference <ref>`                                                   |
+| Non-annotation keywords next to `$ref`                                                          | `<path>: Zod does not preserve <key> alongside $ref`                                           |
+| Constraint keywords without `type` (except `enum`, `const`, `allOf`, `anyOf`, `oneOf`)          | `<path>: Constraints without a type are not supported by Zod`                                  |
+| Array-form `items` (tuples)                                                                     | `<path>: Tuple items require prefixItems`                                                      |
+| Any other `not` form                                                                            | `<path>: Unsupported not constraint`                                                           |
+| An `additionalProperties` schema next to several `patternProperties`, one with a backreference  | `<path>: additionalProperties next to patternProperties with a backreference is not supported` |
+| Request body with more than one media type, or no `application/json`                            | `<METHOD> <path>: Request bodies require a single application/json media type`                 |
+| JSON request body without a schema                                                              | `<METHOD> <path>: Request body has no schema`                                                  |
+| Any operation without `operationId`; duplicate ids; ids `__proto__`/`constructor`/`prototype`   | `Missing operationId` / `Duplicate operationId` / `Unsupported operationId`                    |
+| Component name that is not a valid JS identifier, is a reserved word, or is `z` / `definitions` | `<name>: Cannot emit this name as a schema export`                                             |
+| Component name equal to some `<operationId>RequestBody`                                         | `<name>: Duplicate schema export`                                                              |
+| With `camelCase: true`, two property names that become the same camelCase name                  | `<path>: <a> and <b> both become <camelName>`                                                  |
+| Zod cannot convert the schema                                                                   | `<ExportName>: <Zod error message>`                                                            |
+| With `zodVersion: 3`, a string format Zod 3 cannot validate                                     | `<path>: Zod 3 cannot validate format <format>`                                                |
+| With `zodVersion: 3`, an object or array `enum` or `const` value                                | `<path>: Zod 3 only supports string, number, boolean, and null enum and const values`          |
+| With `zodVersion: 3`, a keyword value of the wrong type, or an invalid `pattern`                | `<path>: Unsupported keyword value` / `<path>: Invalid pattern <pattern>`                      |
 
 Not generated:
 
@@ -413,22 +472,23 @@ Not generated:
 - **`Cannot find module './types'` or type errors in the generated file.** The Zod module imports `./types`. Generate it with the CLI, which writes `types.ts` next to `zod-schema.ts` on every run.
 - **`Unsupported keyword discriminator`.** Upgrade from 0.0.1; discriminators on `oneOf`/`anyOf` and `allOf` inheritance are supported. A discriminated union branch must be a component schema `$ref`.
 - **`Missing operationId`.** Every operation needs an `operationId`, even operations with no request body.
-- **Wrong Zod version.** Install `zod@4.6.7` in the package that owns the generated file. The error reports the version and path found from the output location.
+- **Wrong Zod version.** Install `zod@4.6.7` in the package that owns the generated file, or pass `--zod-version 3` when that package uses Zod 3. The error reports the version and path found from the output location.
 
 ## Key facts (for AI agents)
 
-- Purpose: OpenAPI 3.1 document → one TypeScript module of Zod 4 validators. 3.0 input is upgraded only when run through the CLI or `generate()`.
-- Run: `openapi generate zod -i <input> -o <dir> [--camel-case] [TypeScript flags]` (CLI from `@shipworthy/openapi-cli`, runs on Node.js `>=22.19.0` or Bun). It writes `<dir>/zod-schema.ts` and `<dir>/types.ts` on every run. Combine it with other plugins in one run, e.g. `openapi generate zod tanstack-query -i <input> -o <dir>`.
+- Purpose: OpenAPI 3.1 document → one TypeScript module of Zod validators (Zod 4 by default, Zod 3 with `--zod-version 3`). 3.0 input is upgraded only when run through the CLI or `generate()`.
+- Run: `openapi generate zod -i <input> -o <dir> [--camel-case] [--zod-version <3|4>] [TypeScript flags]` (CLI from `@shipworthy/openapi-cli`, runs on Node.js `>=22.19.0` or Bun). It writes `<dir>/zod-schema.ts` and `<dir>/types.ts` on every run. Combine it with other plugins in one run, e.g. `openapi generate zod tanstack-query -i <input> -o <dir>`.
 - Exports from generated file: `<ComponentName>` for each `components.schemas` entry, and `<operationId>RequestBody` for each operation with a single `application/json` request body. Nothing for responses or parameters.
 - `--validation-middleware` (library option `validationMiddleware: true`) also exports openapi-fetch hooks `onRequestValidation` and `onResponseValidation`, used as `client.use({ onRequest: onRequestValidation, onResponse: onResponseValidation })`. They validate JSON request and response bodies with the API's field names and throw `OpenApiValidationError`.
 - Each export is `z.compile(z.fromJSONSchema(...)) as z.ZodType<T>`, where `T` comes from `./types`. Use `.parse` / `.safeParse`.
 - `default` values are stripped. Parsing never injects defaults.
 - Runtime dependency of generated code: `zod@4.6.7` (pinned).
+- `--zod-version 3` (library option `zodVersion: 3`) emits plain Zod 3 expressions instead: `z.object({ ... }).passthrough() as z.ZodTypeAny as z.ZodType<T>`, with `z.lazy` for forward and recursive references. The generated code then needs `zod@^3.23.8`. Exports and types are unchanged.
 - Package exports: `zod` (generator plugin), `zodSources`, `operationRoutes`, `ZodGenerationError`, and the types `ZodSource`, `OperationRoute`, `HttpMethod`. All functions return Effect 4 values.
 - Library option `camelCase: true` (on `zod.generate` and `zodSources`) renames snake_case properties so validators match a camelCase `types.ts`. The CLI flag `--camel-case` sets it and generates the matching `types.ts`. Enum/const values and `patternProperties` keys keep API spelling. Name collisions fail generation.
 - Generation is all-or-nothing. Unsupported keywords fail with a JSON-pointer message, and the CLI then writes neither `zod-schema.ts` nor `types.ts`.
 - Every operation needs a unique `operationId`. Component names must be valid JS identifiers.
-- The package ships compiled ESM JavaScript with `.d.ts` declarations (no CommonJS build). Peer dependency `zod@4.6.7`.
+- The package ships compiled ESM JavaScript with `.d.ts` declarations (no CommonJS build). Peer dependency `zod@^3.23.8 || 4.6.7`.
 
 ## License
 

@@ -61,6 +61,7 @@ export type OutputFile =
       readonly name: "zod-schema.ts";
       readonly camelCase: boolean;
       readonly validationMiddleware: boolean;
+      readonly zodVersion: 3 | 4;
     }
   | {
       readonly plugin: "tanstack-query";
@@ -87,6 +88,8 @@ interface PlanOptions {
   readonly wireTypes: boolean;
   /** `--validation-middleware`. Plugins without middleware support ignore it. */
   readonly validationMiddleware: boolean;
+  /** `--zod-version`: the Zod major `zod-schema.ts` targets. */
+  readonly zodVersion: 3 | 4;
   readonly check: boolean;
   /** Whether `--overlay` was given. */
   readonly overlay: boolean;
@@ -130,6 +133,10 @@ export function planFiles(options: PlanOptions): Result.Result<ReadonlyArray<Out
     return Result.fail("--wire-types requires typescript, zod, or tanstack-query.");
   }
 
+  if (options.zodVersion === 3 && !Array.contains(selected, "zod")) {
+    return Result.fail("--zod-version requires zod.");
+  }
+
   if (options.check && Option.isNone(options.output)) {
     return Result.fail("--check requires --output.");
   }
@@ -140,6 +147,7 @@ export function planFiles(options: PlanOptions): Result.Result<ReadonlyArray<Out
 
   const camelCase = options.camelCase;
   const validationMiddleware = options.validationMiddleware;
+  const zodVersion = options.zodVersion;
   const client = Array.contains(selected, "tanstack-query");
 
   // Every file but client.ts, whose name is resolved only once the other checks pass.
@@ -149,7 +157,15 @@ export function planFiles(options: PlanOptions): Result.Result<ReadonlyArray<Out
       ? [{ plugin: "typescript", name: "wire-types.ts", camelCase: false } as const]
       : []),
     ...(Array.contains(selected, "zod")
-      ? [{ plugin: "zod", name: "zod-schema.ts", camelCase, validationMiddleware } as const]
+      ? [
+          {
+            plugin: "zod",
+            name: "zod-schema.ts",
+            camelCase,
+            validationMiddleware,
+            zodVersion,
+          } as const,
+        ]
       : []),
     ...(Array.contains(selected, "standard-schema")
       ? [

@@ -103,6 +103,29 @@
         "react": "^18.0.0 || ^19.0.0",
       },
     },
+    "examples/sdk-reservations-zod3": {
+      "name": "@shipworthy/example-sdk-reservations-zod3",
+      "version": "0.0.0",
+      "dependencies": {
+        "@shipworthy/openapi-tanstack-query": "workspace:*",
+        "zod": "3.23.8",
+      },
+      "devDependencies": {
+        "@shipworthy/openapi-cli": "workspace:*",
+        "@shipworthy/openapi-typescript": "workspace:*",
+        "@shipworthy/openapi-zod": "workspace:*",
+        "@shipworthy/typescript-config": "workspace:*",
+        "@tanstack/react-query": "catalog:",
+        "@types/node": "catalog:",
+        "react": "catalog:",
+        "typescript": "catalog:",
+        "vitest": "catalog:",
+      },
+      "peerDependencies": {
+        "@tanstack/react-query": "catalog:",
+        "react": "^18.0.0 || ^19.0.0",
+      },
+    },
     "examples/snakeToCamelCase": {
       "name": "@shipworthy/example-snake-to-camel-case",
       "version": "0.0.0",
@@ -354,9 +377,10 @@
         "typescript": "catalog:",
         "vitest": "catalog:",
         "zod": "4.6.7",
+        "zod3": "npm:zod@3.23.8",
       },
       "peerDependencies": {
-        "zod": "4.6.7",
+        "zod": "^3.23.8 || 4.6.7",
       },
     },
     "packages/oxlint-plugin": {
@@ -680,6 +704,8 @@
     "@shipworthy/example-sdk-hotels": ["@shipworthy/example-sdk-hotels@workspace:examples/sdk-hotels"],
 
     "@shipworthy/example-sdk-reservations": ["@shipworthy/example-sdk-reservations@workspace:examples/sdk-reservations"],
+
+    "@shipworthy/example-sdk-reservations-zod3": ["@shipworthy/example-sdk-reservations-zod3@workspace:examples/sdk-reservations-zod3"],
 
     "@shipworthy/example-snake-to-camel-case": ["@shipworthy/example-snake-to-camel-case@workspace:examples/snakeToCamelCase"],
 
@@ -1349,9 +1375,13 @@
 
     "zod": ["zod@4.6.7", "", {}, "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="],
 
+    "zod3": ["zod@3.23.8", "", {}, "sha512-XBx9AXhXktjUqnepgTiE5flcKIYWi/rme0Eaj+5Y0lftuGBq+jyRu/md4WnuxqgP1ubdpNCsYEYPxrzVHD8d6g=="],
+
     "@eslint-community/eslint-utils/eslint-visitor-keys": ["eslint-visitor-keys@3.4.3", "", {}, "sha512-wpc+LXeiyiisxPlEkUzU6svyS1frIO3Mgxj1fdy7Pm8Ygzguax2N3Fa/D/ag1WqbOprdI+uY6wMUl8/a2G+iag=="],
 
     "@eslint/config-array/minimatch": ["minimatch@10.2.6", "", { "dependencies": { "brace-expansion": "^5.0.8" } }, "sha512-vpLQEs+VLCr1nU0BXS07maYoFwlDAH0gngQuuttxIwutDFEMHq2blX+8vpgxDdK3J1PwjCJiep77OitTZ4Ll1A=="],
+
+    "@shipworthy/example-sdk-reservations-zod3/zod": ["zod@3.23.8", "", {}, "sha512-XBx9AXhXktjUqnepgTiE5flcKIYWi/rme0Eaj+5Y0lftuGBq+jyRu/md4WnuxqgP1ubdpNCsYEYPxrzVHD8d6g=="],
 
     "@stoplight/json/jsonc-parser": ["jsonc-parser@2.2.1", "", {}, "sha512-o6/yDBYccGvTz1+QFevz6l6OBZ2+fMVu2JZ9CIhzsYRX4mjaK5IyX9eldUdCmga16zlgQxyrj5pt9kzuj2C02w=="],
 

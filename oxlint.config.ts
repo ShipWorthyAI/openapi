@@ -29,6 +29,7 @@ export default defineConfig({
     "examples/*/src/generated/**",
     // Release examples generate their client during `release-artifacts verify`.
     "examples/commonjs-typescript-5/src/**",
+    "examples/commonjs-zod-3/src/**",
     "examples/esm-typescript-7/src/**",
   ],
   categories: {

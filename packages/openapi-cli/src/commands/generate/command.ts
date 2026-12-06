@@ -19,6 +19,7 @@ const run = Effect.fn("generate")(function* (
     readonly name: Option.Option<string>;
     readonly wireTypes: boolean;
     readonly validationMiddleware: boolean;
+    readonly zodVersion: 3 | 4;
     readonly check: boolean;
   } & TypeFlags,
 ) {
@@ -32,6 +33,7 @@ const run = Effect.fn("generate")(function* (
     camelCase: flags.camelCase,
     wireTypes: flags.wireTypes,
     validationMiddleware: flags.validationMiddleware,
+    zodVersion: flags.zodVersion,
     check: flags.check,
     overlay: Option.isSome(flags.overlay),
     removeUnusedComponents: flags.removeUnusedComponents,
@@ -140,6 +142,15 @@ export const generate = Command.make(
       ),
       Flag.withDefault(false),
     ),
+    zodVersion: Flag.ChoiceWithValue("zod-version", [
+      ["3", 3],
+      ["4", 4],
+    ]).pipe(
+      Flag.withDescription(
+        "Zod major version zod-schema.ts targets: 4 (default) or 3, for packages that use Zod 3.",
+      ),
+      Flag.withDefault(4),
+    ),
     check: Flag.Boolean("check").pipe(
       Flag.withDescription(
         "Write nothing; fail when a generated file in --output is missing or out of date.",
@@ -168,6 +179,10 @@ export const generate = Command.make(
         "openapi generate zod standard-schema -i ./openapi.json -o ./src/generated/api --validation-middleware",
       description:
         "Also export openapi-fetch validation middleware from zod-schema.ts and standard-schema.ts",
+    },
+    {
+      command: "openapi generate zod -i ./openapi.json -o ./src/generated/api --zod-version 3",
+      description: "Write types.ts and a zod-schema.ts of Zod 3 schemas, for a package on Zod 3",
     },
     {
       command:

@@ -1,0 +1,11 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "generate": {
+      "dependsOn": ["^transit"],
+      "inputs": ["../sdk-reservations/openapi/v1/openapi.json", "package.json"],
+      "outputs": ["src/generated/reservations/**"]
+    }
+  }
+}

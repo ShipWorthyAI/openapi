@@ -102,6 +102,7 @@ function renderContents(run: PluginRun) {
         outputPath: run.outputPath,
         camelCase: file.camelCase,
         validationMiddleware: file.validationMiddleware,
+        zodVersion: file.zodVersion,
       });
 
     case "tanstack-query":
@@ -126,8 +127,14 @@ export const renderFile = Effect.fn("renderFile")(function* (
 ) {
   const path = yield* Path.Path;
   const generator = plugins[file.plugin].generator;
-  const stamp = yield* generatorStamp(generator.specifier, context.text, file.camelCase);
-  const header = fileHeader(stamp, file.camelCase);
+
+  const stampOptions = {
+    camelCase: file.camelCase,
+    zodVersion: file.plugin === "zod" ? file.zodVersion : undefined,
+  };
+
+  const stamp = yield* generatorStamp(generator.specifier, context.text, stampOptions);
+  const header = fileHeader(stamp, stampOptions);
   const outputPath = path.join(context.directory, file.name);
   const contents = yield* renderContents({ file, context, header, outputPath });
   return { name: file.name, contents } satisfies RenderedFile;

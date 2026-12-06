@@ -7,6 +7,7 @@ import { operationRoutes } from "./routes.ts";
 
 export { ZodGenerationError } from "./errors.ts";
 export { zodSources, type ZodSource } from "./generate.ts";
+export type { ZodVersion } from "./zod.ts";
 export { operationRoutes, type HttpMethod, type OperationRoute } from "./routes.ts";
 
 export const zod: Generator<ZodSource, ZodGenerationError> = {
@@ -20,6 +21,7 @@ export const zod: Generator<ZodSource, ZodGenerationError> = {
         outputPath: Schema.optionalKey(Schema.String),
         camelCase: Schema.optionalKey(Schema.Boolean),
         validationMiddleware: Schema.optionalKey(Schema.Boolean),
+        zodVersion: Schema.optionalKey(Schema.Literals([3, 4])),
       }),
     )(options).pipe(
       Effect.mapError(() => new ZodGenerationError({ message: "#: Invalid generator options" })),

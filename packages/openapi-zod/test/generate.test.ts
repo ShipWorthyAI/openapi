@@ -18,7 +18,15 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import type { ZodIssue } from "zod";
 
-const requiredZod: string = createRequire(import.meta.url)("../package.json").peerDependencies.zod;
+const peerZod: string = createRequire(import.meta.url)("../package.json").peerDependencies.zod;
+
+// The peer range lists one alternative per supported major, such as `^3.23.8 || 4.6.7`.
+const requiredZod =
+  peerZod
+    .split("||")
+    .map((alternative) => alternative.trim())
+    .find((alternative) => alternative.startsWith("4.")) ?? "";
+
 const requiredZodPattern = requiredZod.replaceAll(".", "\\.");
 
 const document = {
@@ -216,6 +224,118 @@ void test("not anyOf required forbids those keys", async () => {
   try {
     assert.deepEqual(generated.schemas.Public.parse({ name: "Hotel" }), { name: "Hotel" });
     assert.throws(() => generated.schemas.Public.parse({ name: "Hotel", secret: "nope" }));
+  } finally {
+    await generated.dispose();
+  }
+});
+
+void test("patternProperties with additionalProperties false rejects the remaining keys", async () => {
+  const schema = {
+    openapi: "3.1.0",
+    info: document.info,
+    paths: {},
+    components: {
+      schemas: {
+        Headers: {
+          type: "object",
+          properties: { id: { type: "string" } },
+          patternProperties: { "^x-": { type: "string" } },
+          additionalProperties: false,
+        },
+        Closed: {
+          type: "object",
+          properties: { id: { type: "string" } },
+          additionalProperties: false,
+        },
+      },
+    },
+  };
+
+  const source = sourceFor(schema);
+  // Only the patternProperties schema keeps the boolean, so other output is unchanged.
+  assert.equal(source.match(/"additionalProperties": false/g)?.length, 1);
+  const generated = await loadGenerated(source);
+
+  try {
+    assert.deepEqual(generated.schemas.Headers.parse({ id: "1", "x-trace": "t" }), {
+      id: "1",
+      "x-trace": "t",
+    });
+
+    assert.throws(() => generated.schemas.Headers.parse({ id: "1", "x-trace": 1 }));
+    assert.throws(() => generated.schemas.Headers.parse({ id: "1", other: "o" }));
+    assert.throws(() => generated.schemas.Closed.parse({ id: "1", other: "o" }));
+  } finally {
+    await generated.dispose();
+  }
+});
+
+void test("patternProperties with an additionalProperties schema validates the remaining keys", async () => {
+  const schemas = (patternProperties: Record<string, unknown>) => ({
+    openapi: "3.1.0",
+    info: document.info,
+    paths: {},
+    components: {
+      schemas: {
+        Headers: {
+          type: "object",
+          properties: { id: { type: "string" }, "a.b": { type: "string" } },
+          patternProperties,
+          additionalProperties: { type: "integer" },
+        },
+      },
+    },
+  });
+
+  const generated = await loadGenerated(
+    sourceFor(schemas({ "^x-": { type: "string" }, _at$: { type: "boolean" } })),
+  );
+
+  try {
+    const value = { id: "1", "a.b": "c", "x-trace": "t", created_at: true, count: 2 };
+    assert.deepEqual(generated.schemas.Headers.parse(value), value);
+    assert.throws(() => generated.schemas.Headers.parse({ other: "o" }));
+    // A declared property is not an additional one, but a key that only resembles it is.
+    assert.throws(() => generated.schemas.Headers.parse({ aXb: "c" }));
+    assert.throws(() => generated.schemas.Headers.parse({ "x-trace": 1 }));
+    assert.throws(() => generated.schemas.Headers.parse({ created_at: 1 }));
+  } finally {
+    await generated.dispose();
+  }
+
+  assert.throws(
+    () => sourceFor(schemas({ "^x-": { type: "string" }, "^(a)\\1$": { type: "string" } })),
+    /Headers: additionalProperties next to patternProperties with a backreference is not supported/,
+  );
+});
+
+void test("an array without items keeps minItems and maxItems", async () => {
+  const schema = {
+    openapi: "3.1.0",
+    info: document.info,
+    paths: {},
+    components: {
+      schemas: {
+        Bounded: { type: "array", minItems: 2, maxItems: 3 },
+        Nullable: { type: ["array", "null"], minItems: 1 },
+        Loose: { type: "array" },
+      },
+    },
+  };
+
+  const source = sourceFor(schema);
+  // An array without bounds is emitted as before.
+  assert.match(source, /"Loose": \{\n {4}"type": "array"\n {2}\}/);
+  const generated = await loadGenerated(source);
+
+  try {
+    assert.deepEqual(generated.schemas.Bounded.parse([1, "a"]), [1, "a"]);
+    assert.throws(() => generated.schemas.Bounded.parse([1]));
+    assert.throws(() => generated.schemas.Bounded.parse([1, 2, 3, 4]));
+    assert.equal(generated.schemas.Nullable.parse(null), null);
+    assert.deepEqual(generated.schemas.Nullable.parse([1]), [1]);
+    assert.throws(() => generated.schemas.Nullable.parse([]));
+    assert.deepEqual(generated.schemas.Loose.parse([]), []);
   } finally {
     await generated.dispose();
   }

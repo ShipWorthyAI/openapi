@@ -24,6 +24,7 @@ import {
   Order,
   Predicate,
   Record,
+  RegExp as Regex,
   Result,
   Schema,
   String,
@@ -32,16 +33,26 @@ import {
 } from "effect";
 import { ZodGenerationError } from "./errors.ts";
 import {
+  indent,
   isValidatedMediaType,
   mediaTypeEssence,
   middlewareNames,
   middlewareSource,
+  zod3MiddlewareNames,
   type MiddlewareOperationSource,
 } from "./middleware.ts";
 import { assertExportName } from "./names.ts";
-import { resolveDocumentRef } from "./refs.ts";
+import { definitionName, resolveDocumentRef } from "./refs.ts";
 import type { OperationRoute } from "./routes.ts";
-import { loadZod } from "./zod.ts";
+import { checkZod3, loadZod, type ZodVersion } from "./zod.ts";
+import {
+  zod3DiscriminatorIssueHelper,
+  zod3Expression,
+  zod3HelperNames,
+  zod3HelperSources,
+  type Zod3Context,
+  type Zod3Helper,
+} from "./zod3.ts";
 
 type JsonSchema = Exclude<ParsedSchema, boolean>;
 
@@ -664,17 +675,6 @@ function isSingleRequiredKey(part: ParsedSchema): part is JsonSchema & { require
   );
 }
 
-function indent(value: string, spaces: number): string {
-  const pad = pipe(" ", String.repeat(spaces));
-
-  return pipe(
-    value,
-    String.split("\n"),
-    Array.map((line) => (line.length === 0 ? line : pad + line)),
-    Array.join("\n"),
-  );
-}
-
 function schemaLiteral(
   schema: ParsedSchema,
   names: readonly string[],
@@ -697,21 +697,6 @@ function schemaLiteral(
   if (!pipe(json, String.startsWith("{\n"))) return `{\n  $defs: {\n${defs}\n  },\n}`;
   return `{\n${pipe(json, String.slice(2, -2))},\n  $defs: {\n${defs}\n  },\n}`;
 }
-
-const definitionName = Effect.fnUntraced(function* (
-  ref: string,
-): Effect.fn.Return<string, ZodGenerationError> {
-  const marker = "#/$defs/";
-  if (!pipe(ref, String.startsWith(marker)))
-    return yield* new ZodGenerationError({ message: `${ref}: Reference not found` });
-
-  return pipe(
-    ref,
-    String.slice(marker.length),
-    String.replaceAll("~1", "/"),
-    String.replaceAll("~0", "~"),
-  );
-});
 
 const objectProperties = Effect.fnUntraced(function* (
   document: ParsedService,
@@ -747,6 +732,28 @@ const objectProperties = Effect.fnUntraced(function* (
     ...properties,
   };
 });
+
+const backreference = /(?<!\\)(?:\\\\)*\\[1-9]/;
+
+/**
+ * A pattern for the keys `additionalProperties` covers: those that are neither one of `names`
+ * nor matched by one of `patterns`.
+ */
+function additionalKeysPattern(names: readonly string[], patterns: readonly string[]): string {
+  const declared = pipe(
+    names,
+    Array.map((name) => Regex.escape(name)),
+    Array.join("|"),
+  );
+
+  const matched = pipe(
+    patterns,
+    Array.map((pattern) => `(?![\\s\\S]*(?:${pattern}))`),
+    Array.join(""),
+  );
+
+  return `^${names.length > 0 ? `(?!(?:${declared})$)` : ""}${matched}[\\s\\S]*$`;
+}
 
 const normalize = Effect.fnUntraced(function* (
   document: ParsedService,
@@ -965,6 +972,17 @@ const normalize = Effect.fnUntraced(function* (
     );
   }
 
+  // Zod drops minItems and maxItems from an array that has no items keyword. An empty
+  // items schema accepts the same elements and keeps the bounds.
+  if (
+    result.items === undefined &&
+    result.prefixItems === undefined &&
+    (result.minItems !== undefined || result.maxItems !== undefined) &&
+    (result.type === "array" || (Array.isArray(result.type) && result.type.includes("array")))
+  ) {
+    result.items = {};
+  }
+
   yield* Effect.forEach(
     schemaFields,
     Effect.fnUntraced(function* (key) {
@@ -975,12 +993,49 @@ const normalize = Effect.fnUntraced(function* (
           message: `${path}: Tuple items require prefixItems`,
         });
 
+      // Next to patternProperties, Zod only rejects the remaining keys for the boolean `false`,
+      // not for the `{ not: {} }` it normalizes to.
+      if (
+        key === "additionalProperties" &&
+        value === false &&
+        result.patternProperties !== undefined
+      )
+        return;
+
       result[key] = yield* asSchema(value, `${path}/${key}`).pipe(
         Effect.flatMap((schema) => normalize(document, schema, `${path}/${key}`)),
       );
     }),
     { discard: true },
   );
+
+  // Zod ignores an additionalProperties schema next to patternProperties, so it becomes one
+  // more pattern: the keys that no property and no other pattern matches.
+  const additional = result.additionalProperties;
+
+  const patternProperties = result.patternProperties;
+
+  if (
+    Predicate.isObject(patternProperties) &&
+    Predicate.isObject(additional) &&
+    Record.keys(additional).length > 0
+  ) {
+    const patterns = Record.keys(patternProperties);
+    const names = Predicate.isObject(result.properties) ? Record.keys(result.properties) : [];
+
+    // Joining the patterns renumbers the capture groups of every pattern after the first.
+    if (patterns.length > 1 && Array.some(patterns, (pattern) => backreference.test(pattern)))
+      return yield* new ZodGenerationError({
+        message: `${path}: additionalProperties next to patternProperties with a backreference is not supported`,
+      });
+
+    result.patternProperties = {
+      ...patternProperties,
+      [additionalKeysPattern(names, patterns)]: additional,
+    };
+
+    delete result.additionalProperties;
+  }
 
   return result;
 });
@@ -1313,9 +1368,177 @@ const renderMiddleware = Effect.fnUntraced(function* (
   );
 });
 
+/** `validator` wrapped so a failing discriminated union reports the selected branch's issues. */
+const withDiscriminatorIssues = Effect.fnUntraced(function* (
+  validator: string,
+  diagnostics: DiscriminatorDiagnostics | undefined,
+): Effect.fn.Return<string, ZodGenerationError> {
+  if (!diagnostics) return validator;
+
+  const { propertyName, branchIndices } = yield* Effect.all({
+    propertyName: encodeJson(diagnostics.propertyName),
+    branchIndices: encodeJson(diagnostics.branchIndices),
+  });
+
+  return `__openapiDiscriminatorIssues(${validator}, ${propertyName}, ${diagnostics.branchCount}, new Map<string, number>(${branchIndices}))`;
+});
+
+/** The wire components the Zod 3 middleware validators reference, directly or through refs. */
+const zod3WireComponents = Effect.fnUntraced(function* (
+  middleware: Middleware,
+): Effect.fn.Return<readonly string[], ZodGenerationError> {
+  const validators = Array.flatMap(middleware.operations, (operation) => [
+    ...(operation.request === undefined ? [] : [operation.request]),
+    ...Array.flatMap(operation.responses, ([, contents]) =>
+      Array.map(contents, ([, validator]) => validator),
+    ),
+  ]);
+
+  const names = yield* Effect.forEach(
+    validators,
+    Effect.fnUntraced(function* (validator) {
+      if ("export" in validator) return [];
+      if ("schema" in validator)
+        return Array.map(
+          yield* schemaDefinitions(validator.schema, middleware.definitions),
+          ([name]) => name,
+        );
+
+      const schema = middleware.definitions.get(validator.wireComponent);
+      if (schema === undefined)
+        return yield* new ZodGenerationError({
+          message: `#/$defs/${validator.wireComponent}: Reference not found`,
+        });
+
+      return [
+        validator.wireComponent,
+        ...Array.map(yield* schemaDefinitions(schema, middleware.definitions), ([name]) => name),
+      ];
+    }),
+  );
+
+  return pipe(names, Array.flatten, Array.dedupe, Array.sort(Order.String));
+});
+
+/**
+ * The Zod 3 module: plain schema expressions instead of JSON Schema passed to
+ * `z.fromJSONSchema`. A component declared earlier in the file is referenced by name, and any
+ * other through `z.lazy`, so recursive schemas work.
+ */
+const zod3Source = Effect.fnUntraced(function* (
+  entries: readonly SchemaExport[],
+  definitions: ReadonlyMap<string, JsonSchema>,
+  outputPath?: string,
+  middleware?: Middleware,
+): Effect.fn.Return<ZodSource, ZodGenerationError> {
+  yield* checkZod3(outputPath);
+  const helpers = new Set<Zod3Helper>();
+  const declared = new Set<string>();
+
+  const exportContext: Zod3Context = {
+    helpers,
+    ref: (name) => (declared.has(name) ? name : `z.lazy(() => ${name})`),
+  };
+
+  const exports = yield* Effect.forEach(
+    entries,
+    Effect.fnUntraced(function* ({ name, schema, types, type, discriminatorDiagnostics }) {
+      yield* schemaDefinitions(schema, definitions);
+      const expression = yield* zod3Expression(schema, name, exportContext);
+      if (types === "components") declared.add(name);
+      const validator = yield* withDiscriminatorIssues(expression, discriminatorDiagnostics);
+      // The inferred type is erased first, so the assertion holds whatever the schema infers.
+      return `export const ${name} = ${validator} as z.ZodTypeAny as z.ZodType<${type}>;`;
+    }),
+  );
+
+  const types = pipe(
+    entries,
+    Array.map((entry) => entry.types),
+    Array.dedupe,
+    Array.sort(Order.String),
+  );
+
+  const imports = Array.join(
+    [
+      `import * as z from "zod";`,
+      ...(types.length > 0 ? [`import type { ${Array.join(types, ", ")} } from "./types";`] : []),
+    ],
+    "\n",
+  );
+
+  const hasDiscriminatorDiagnostics = Array.some(
+    entries,
+    (entry) => entry.discriminatorDiagnostics !== undefined,
+  );
+
+  const render = (trailer: readonly string[]) =>
+    `${Array.join(
+      [
+        imports,
+        ...zod3HelperSources(helpers),
+        ...(hasDiscriminatorDiagnostics ? [zod3DiscriminatorIssueHelper] : []),
+        ...exports,
+        ...trailer,
+      ],
+      "\n\n",
+    )}\n`;
+
+  if (middleware === undefined) return render([]);
+
+  // Every export is declared by now. Wire validators are built on first use, so they reach
+  // each other through `z.lazy`.
+  const reuseExports = middleware.definitionsName === "definitions";
+
+  const middlewareContext: Zod3Context = {
+    helpers,
+    ref: (name) => (reuseExports ? name : `z.lazy(() => __openapiWireComponents.${name}())`),
+  };
+
+  const validatorSource = Effect.fnUntraced(function* (
+    validator: MiddlewareValidator,
+  ): Effect.fn.Return<string, ZodGenerationError> {
+    if ("export" in validator) return `() => ${validator.export}`;
+    if ("wireComponent" in validator) return `__openapiWireComponents.${validator.wireComponent}`;
+    const expression = yield* zod3Expression(validator.schema, validator.label, middlewareContext);
+    return `__openapiLazy(() => ${expression})`;
+  });
+
+  const wireComponents = yield* Effect.forEach(
+    reuseExports ? [] : yield* zod3WireComponents(middleware),
+    Effect.fnUntraced(function* (name) {
+      const schema = middleware.definitions.get(name);
+      if (schema === undefined)
+        return yield* new ZodGenerationError({ message: `#/$defs/${name}: Reference not found` });
+
+      const expression = yield* zod3Expression(schema, componentRef(name), middlewareContext);
+      return [name, `__openapiLazy(() => ${expression})`] as const;
+    }),
+  );
+
+  const operations = yield* Effect.forEach(
+    middleware.operations,
+    Effect.fnUntraced(function* (operation) {
+      const request =
+        operation.request === undefined ? undefined : yield* validatorSource(operation.request);
+
+      const responses = yield* Effect.forEach(operation.responses, ([code, contents]) =>
+        Effect.forEach(contents, ([mediaType, validator]) =>
+          validatorSource(validator).pipe(Effect.map((source) => [mediaType, source] as const)),
+        ).pipe(Effect.map((sources) => [code, sources] as const)),
+      );
+
+      return { key: operation.key, request, responses };
+    }),
+  );
+
+  return render([middlewareSource(operations, wireComponents, 3)]);
+});
+
 const source = Effect.fnUntraced(function* (
   entries: readonly SchemaExport[],
   definitions: ReadonlyMap<string, JsonSchema>,
+  zodVersion: ZodVersion,
   outputPath?: string,
   middleware?: Middleware,
 ): Effect.fn.Return<ZodSource, ZodGenerationError> {
@@ -1331,6 +1554,8 @@ const source = Effect.fnUntraced(function* (
     "definitions",
     ...(hasDiscriminatorDiagnostics ? ["__openapiDiscriminatorIssues"] : []),
     ...(middleware === undefined ? [] : [...middlewareNames, middleware.definitionsName]),
+    ...(zodVersion === 3 ? zod3HelperNames : []),
+    ...(zodVersion === 3 && middleware !== undefined ? zod3MiddlewareNames : []),
   ];
 
   yield* Effect.forEach(
@@ -1346,6 +1571,7 @@ const source = Effect.fnUntraced(function* (
   );
 
   if (entries.length === 0 && middleware === undefined) return "";
+  if (zodVersion === 3) return yield* zod3Source(entries, definitions, outputPath, middleware);
   const z = yield* loadZod(outputPath);
 
   const exports = yield* Effect.forEach(
@@ -1355,18 +1581,11 @@ const source = Effect.fnUntraced(function* (
       const names = Array.map(defs, ([definition]) => definition);
       yield* compileExport(z, name, schemaRoot(schema, defs));
       const argument = schemaLiteral(schema, names, expression);
-      const compiled = `z.compile(z.fromJSONSchema(${argument}))`;
 
-      let validator = compiled;
-
-      if (discriminatorDiagnostics) {
-        const { propertyName, branchIndices } = yield* Effect.all({
-          propertyName: encodeJson(discriminatorDiagnostics.propertyName),
-          branchIndices: encodeJson(discriminatorDiagnostics.branchIndices),
-        });
-
-        validator = `__openapiDiscriminatorIssues(${compiled}, ${propertyName}, ${discriminatorDiagnostics.branchCount}, new Map<string, number>(${branchIndices}))`;
-      }
+      const validator = yield* withDiscriminatorIssues(
+        `z.compile(z.fromJSONSchema(${argument}))`,
+        discriminatorDiagnostics,
+      );
 
       return `export const ${name} = ${validator} as z.ZodType<${type}>;`;
     }),
@@ -1556,6 +1775,7 @@ const checkDocument = Effect.fnUntraced(function* (
 });
 
 interface CompileOptions {
+  readonly zodVersion: ZodVersion;
   readonly outputPath?: string;
   /**
    * Emit validation middleware for this model. Pass the model being compiled when its field
@@ -1607,7 +1827,12 @@ const compile = Effect.fnUntraced(function* (
 
   const wire = options.middleware;
   if (wire === undefined)
-    return yield* source([...components, ...operations], definitions, options.outputPath);
+    return yield* source(
+      [...components, ...operations],
+      definitions,
+      options.zodVersion,
+      options.outputPath,
+    );
   const sameModel = wire === model;
   const wireDefinitions = sameModel ? definitions : definitionsOf(yield* prepareComponents(wire));
 
@@ -1617,7 +1842,13 @@ const compile = Effect.fnUntraced(function* (
     definitions: wireDefinitions,
   };
 
-  return yield* source([...components, ...operations], definitions, options.outputPath, middleware);
+  return yield* source(
+    [...components, ...operations],
+    definitions,
+    options.zodVersion,
+    options.outputPath,
+    middleware,
+  );
 });
 
 /** The JSON request-body schema an operation exports as `<operationId>RequestBody`, if any. */
@@ -1749,6 +1980,9 @@ function camelCaseModel(model: ParsedService): ParsedService {
  * `$defs` it references.
  * Defaults are removed so parsing does not fill them in.
  *
+ * Pass `zodVersion: 3` to emit plain Zod 3 schema expressions (`z.object(...)`) instead, for a
+ * package that uses Zod 3. Components then reference each other by name.
+ *
  * `routes` selects which operations can produce a request-body validator.
  * `operationRoutes` builds that table from the document.
  * Pass `outputPath` to validate with the Zod installation visible to the generated file.
@@ -1765,11 +1999,16 @@ export const zodSources = Effect.fn("zodSources")(function* (
     readonly outputPath?: string;
     readonly camelCase?: boolean;
     readonly validationMiddleware?: boolean;
+    readonly zodVersion?: ZodVersion;
   } = {},
 ): Effect.fn.Return<ZodSource, ZodGenerationError> {
-  const outputPath = options.outputPath;
-  const middleware = options.validationMiddleware ? document : undefined;
-  if (!options.camelCase) return yield* compile(document, routes, { outputPath, middleware });
+  const compileOptions: CompileOptions = {
+    zodVersion: options.zodVersion ?? 4,
+    outputPath: options.outputPath,
+    middleware: options.validationMiddleware ? document : undefined,
+  };
+
+  if (!options.camelCase) return yield* compile(document, routes, compileOptions);
   yield* assertNoCamelCaseCollisions(document, routes);
-  return yield* compile(camelCaseModel(document), routes, { outputPath, middleware });
+  return yield* compile(camelCaseModel(document), routes, compileOptions);
 });

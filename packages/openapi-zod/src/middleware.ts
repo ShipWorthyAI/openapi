@@ -26,6 +26,9 @@ export const middlewareNames = [
   "__openapiWireComponents",
 ] as const;
 
+/** The name the Zod 3 middleware section also declares. */
+export const zod3MiddlewareNames = ["__openapiPrettifyError"] as const;
+
 /** Whether the middleware can validate a body documented under `mediaType` (lower-cased essence). */
 export function isValidatedMediaType(mediaType: string): boolean {
   return (
@@ -41,7 +44,7 @@ export function mediaTypeEssence(mediaType: string): string {
   return pipe(mediaType, String.split(";"), Array.headNonEmpty, String.trim, String.toLowerCase);
 }
 
-function indent(value: string, spaces: number): string {
+export function indent(value: string, spaces: number): string {
   const pad = pipe(" ", String.repeat(spaces));
 
   return pipe(
@@ -210,23 +213,49 @@ export async function onResponseValidation({
   return undefined;
 }`;
 
+/** Formats an issue list like Zod 4's `z.prettifyError`, which Zod 3 lacks. */
+const zod3PrettifyError = `function __openapiPrettifyError(error: z.ZodError): string {
+  return error.issues
+    .map((issue) =>
+      issue.path.length === 0
+        ? \`✖ \${issue.message}\`
+        : \`✖ \${issue.message}\\n  → at \${issue.path.join(".")}\`,
+    )
+    .join("\\n");
+}`;
+
 /**
  * The validation middleware section: the error class, helpers, operation table, and hooks.
  * `wireComponents` maps component names to validators shared by several table entries.
+ * Zod 3 validators reference `__openapiWireComponents` from inside it, so it is annotated.
  */
 export function middlewareSource(
   operations: ReadonlyArray<MiddlewareOperationSource>,
   wireComponents: ReadonlyArray<readonly [string, ValidatorSource]>,
+  zodVersion: 3 | 4 = 4,
 ): string {
   const table = objectLiteral(
     Array.map(operations, (operation) => [operation.key, operationLiteral(operation)] as const),
   );
 
+  const names = pipe(
+    wireComponents,
+    Array.map(([name]) => Formatter.formatJson(name)),
+    Array.join(" | "),
+  );
+
+  const annotation = zodVersion === 3 ? `: Record<${names}, () => z.ZodType>` : "";
+
   // Declared before the table, which reads it while the module initializes.
   const shared =
     wireComponents.length === 0
       ? ""
-      : `const __openapiWireComponents = ${objectLiteral(wireComponents)};\n\n`;
+      : `const __openapiWireComponents${annotation} = ${objectLiteral(wireComponents)};\n\n`;
 
-  return `${runtime}\n\n${shared}const __openapiValidation: Partial<Record<string, __OpenApiOperationValidation>> = ${table};`;
+  const helpers =
+    zodVersion === 3
+      ? `${zod3PrettifyError}\n\n${pipe(runtime, String.replace("z.prettifyError(", "__openapiPrettifyError("))}`
+      : runtime;
+
+  return `${helpers}\n\n${shared}const __openapiValidation: Partial<Record<string, __OpenApiOperationValidation>> = ${table};`;
 }
