@@ -1,5 +1,37 @@
 # @shipworthy/openapi-tanstack-query
 
+## 1.3.0
+
+### Minor Changes
+
+- 92bc9ff: `zod-schema.ts` now exports validators for each operation's parameters and JSON success response, next to its request body. `<OperationId>` is the `operationId` with its first letter capitalized:
+
+  - `<OperationId>RequestBodySchema`: the JSON request body.
+  - `<OperationId>RequestPathSchema`, `RequestQuerySchema`, `RequestHeaderSchema`, `RequestCookieSchema`: an object of the parameters in that location, when the operation has any.
+  - `<OperationId>ResponseSchema`: the JSON body of the 2xx response. Several success responses validate as any one of them.
+
+  ```ts
+  import {
+    GetAvailabilityRequestQuerySchema,
+    GetAvailabilityResponseSchema,
+  } from "./generated/reservations/zod-schema";
+
+  const query = GetAvailabilityRequestQuerySchema.parse({ projectLocationIds: ["12"], guests: 2 });
+  const availability = GetAvailabilityResponseSchema.parse(data);
+  ```
+
+  Request bodies were exported as `<operationId>RequestBody`, such as `createReservationRequestBody`. That name still works as a deprecated alias of `<OperationId>RequestBodySchema`.
+
+  Generation now reads every operation's parameter schemas and success response schemas, so a document that uses an unsupported keyword there, or has a component named like one of the new exports, fails generation where it passed before.
+
+### Patch Changes
+
+- Updated dependencies [92bc9ff]
+  - @shipworthy/openapi-fetch@1.3.0
+  - @shipworthy/openapi-generator@1.3.0
+  - @shipworthy/openapi-transformer@1.3.0
+  - @shipworthy/openapi-typescript@1.3.0
+
 ## 1.2.0
 
 ### Minor Changes
