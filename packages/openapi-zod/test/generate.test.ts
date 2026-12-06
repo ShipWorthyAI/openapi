@@ -1050,7 +1050,7 @@ void test("inline response discriminators constrain exported component validator
   }
 });
 
-void test("an ungenerated response can contain inline discriminator branches", async () => {
+void test("a response that is not exported can contain inline discriminator branches", async () => {
   const schema = {
     openapi: "3.1.0",
     info: document.info,
@@ -1059,8 +1059,8 @@ void test("an ungenerated response can contain inline discriminator branches", a
         get: {
           operationId: "getEvent",
           responses: {
-            "200": {
-              description: "OK",
+            "400": {
+              description: "Rejected",
               content: {
                 "application/json": {
                   schema: {
@@ -1098,6 +1098,21 @@ void test("an ungenerated response can contain inline discriminator branches", a
   } finally {
     await generated.dispose();
   }
+
+  // The same schema on a success response is exported, so it fails generation.
+  const responses = schema.paths["/events"].get.responses;
+
+  const exported = {
+    ...schema,
+    paths: {
+      "/events": { get: { operationId: "getEvent", responses: { "200": responses["400"] } } },
+    },
+  };
+
+  assert.throws(
+    () => sourceFor(exported),
+    /GET \/events\/responses\/200\/content\/application\/json\/oneOf\/1: Discriminator branch requires a component schema reference/,
+  );
 });
 
 void test("parameter discriminators constrain exported component validators", async () => {
@@ -1916,6 +1931,290 @@ void test("camelCase validators type-check against camelCase types", async () =>
   }
 });
 
+const operationDocument = {
+  openapi: "3.1.0",
+  info: document.info,
+  paths: {
+    "/hotels/{hotel_id}/rooms": {
+      get: {
+        operationId: "listRooms",
+        parameters: [
+          {
+            name: "hotel_id",
+            in: "path" as const,
+            required: true,
+            schema: { type: "string", minLength: 1 },
+          },
+          { name: "guest_count", in: "query" as const, schema: { type: "integer", minimum: 1 } },
+          {
+            name: "tags",
+            in: "query" as const,
+            required: true,
+            schema: { type: "array", items: { type: "string" } },
+          },
+          { name: "X-Trace", in: "header" as const, schema: { type: "string", minLength: 4 } },
+        ],
+        responses: {
+          "200": {
+            description: "Rooms",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["data"],
+                  properties: {
+                    data: { type: "array", items: { $ref: "#/components/schemas/Room" } },
+                    next_cursor: { type: ["string", "null"] },
+                  },
+                },
+              },
+            },
+          },
+          "404": {
+            description: "Missing",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["missing_detail"],
+                  properties: { missing_detail: { type: "string" } },
+                },
+              },
+            },
+          },
+        },
+      },
+      post: {
+        operationId: "createRoom",
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: { $ref: "#/components/schemas/Room" } } },
+        },
+        responses: {
+          "200": {
+            description: "Existing",
+            content: { "application/json": { schema: { $ref: "#/components/schemas/Room" } } },
+          },
+          "201": {
+            description: "Created",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["room_id"],
+                  properties: { room_id: { type: "string" } },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    "/rooms/{room_id}": {
+      delete: {
+        operationId: "rooms.delete",
+        parameters: [
+          { name: "room_id", in: "path" as const, required: true, schema: { type: "string" } },
+        ],
+        responses: { "204": { description: "Deleted" } },
+      },
+    },
+  },
+  components: {
+    schemas: {
+      Room: {
+        type: "object",
+        required: ["room_number"],
+        properties: { room_number: { type: "integer" } },
+      },
+    },
+  },
+};
+
+void test("operations export validators for their parameters and JSON success response", async () => {
+  const source = sourceFor(operationDocument);
+
+  for (const [name, type] of [
+    ["ListRoomsRequestPathSchema", 'NonNullable<operations["listRooms"]["parameters"]["path"]>'],
+    ["ListRoomsRequestQuerySchema", 'NonNullable<operations["listRooms"]["parameters"]["query"]>'],
+    [
+      "ListRoomsRequestHeaderSchema",
+      'NonNullable<operations["listRooms"]["parameters"]["header"]>',
+    ],
+    [
+      "ListRoomsResponseSchema",
+      'operations["listRooms"]["responses"]["200"]["content"]["application/json"]',
+    ],
+    [
+      "CreateRoomResponseSchema",
+      'operations["createRoom"]["responses"]["200"]["content"]["application/json"] | operations["createRoom"]["responses"]["201"]["content"]["application/json"]',
+    ],
+    // An operationId that is not an identifier is spelled as its `types.ts` root type is.
+    [
+      "Rooms_deleteRequestPathSchema",
+      'NonNullable<operations["rooms.delete"]["parameters"]["path"]>',
+    ],
+  ] as const) {
+    assert.ok(
+      source.includes(`export const ${name} = `) && source.includes(` as z.ZodType<${type}>;`),
+      name,
+    );
+  }
+
+  // Locations without parameters, error responses, and empty responses get no export.
+  assert.doesNotMatch(source, /RequestCookieSchema|Rooms_deleteResponseSchema|missing_detail/);
+
+  assert.match(
+    source,
+    /\/\*\* @deprecated Use `CreateRoomRequestBodySchema`\. \*\/\nexport const createRoomRequestBody = CreateRoomRequestBodySchema;/,
+  );
+
+  const generated = await loadGenerated(source);
+
+  try {
+    const schemas = generated.schemas;
+    assert.equal(schemas.createRoomRequestBody, schemas.CreateRoomRequestBodySchema);
+
+    const query = { tags: ["sea"], guest_count: 2, extra: true };
+    assert.deepEqual(schemas.ListRoomsRequestQuerySchema.parse(query), query);
+    assert.deepEqual(schemas.ListRoomsRequestQuerySchema.parse({ tags: [] }), { tags: [] });
+    assert.throws(() => schemas.ListRoomsRequestQuerySchema.parse({ guest_count: 2 }));
+    assert.throws(() => schemas.ListRoomsRequestQuerySchema.parse({ tags: [], guest_count: 0 }));
+
+    assert.deepEqual(schemas.ListRoomsRequestPathSchema.parse({ hotel_id: "h1" }), {
+      hotel_id: "h1",
+    });
+
+    assert.throws(() => schemas.ListRoomsRequestPathSchema.parse({}));
+    assert.deepEqual(schemas.ListRoomsRequestHeaderSchema.parse({}), {});
+    assert.throws(() => schemas.ListRoomsRequestHeaderSchema.parse({ "X-Trace": "abc" }));
+    assert.throws(() => schemas.Rooms_deleteRequestPathSchema.parse({}));
+
+    const page = { data: [{ room_number: 1 }], next_cursor: null };
+    assert.deepEqual(schemas.ListRoomsResponseSchema.parse(page), page);
+    assert.throws(() => schemas.ListRoomsResponseSchema.parse({ data: [{}] }));
+    assert.throws(() => schemas.ListRoomsResponseSchema.parse({ next_cursor: null }));
+
+    // Several success responses validate as any one of them.
+    assert.deepEqual(schemas.CreateRoomResponseSchema.parse({ room_number: 1 }), {
+      room_number: 1,
+    });
+
+    assert.deepEqual(schemas.CreateRoomResponseSchema.parse({ room_id: "r1" }), { room_id: "r1" });
+    assert.throws(() => schemas.CreateRoomResponseSchema.parse({}));
+  } finally {
+    await generated.dispose();
+  }
+});
+
+void test("camelCase operation validators type-check against camelCase types", async () => {
+  const model = Effect.runSync(decode(operationDocument));
+  const typed = typescript.generate(model, { camelCase: true, silent: true });
+  const nodes = Effect.isEffect(typed) ? Effect.runSync(typed) : typed;
+  const directory = await mkdtemp(resolve(import.meta.dirname, ".generation-"));
+
+  try {
+    const outputPath = resolve(directory, "zod-schema.ts");
+
+    await writeFile(
+      resolve(directory, "types.ts"),
+      nodes.map((node) => astToString([node])).join("\n"),
+    );
+
+    await writeFile(
+      outputPath,
+      await Effect.runPromise(generateZod(model, { camelCase: true, outputPath })),
+    );
+
+    await writeFile(
+      resolve(directory, "consumer.ts"),
+      `
+      import {
+        CreateRoomRequestBodySchema,
+        CreateRoomResponseSchema,
+        ListRoomsRequestHeaderSchema,
+        ListRoomsRequestPathSchema,
+        ListRoomsRequestQuerySchema,
+        ListRoomsResponseSchema,
+        Rooms_deleteRequestPathSchema,
+        createRoomRequestBody,
+      } from "./zod-schema";
+      import type { components } from "./types";
+      type Room = components["schemas"]["Room"];
+      const query: { tags: string[]; guestCount?: number } = ListRoomsRequestQuerySchema.parse({ tags: [] });
+      const path: { hotelId: string } = ListRoomsRequestPathSchema.parse({ hotelId: "h1" });
+      const header: { "X-Trace"?: string } = ListRoomsRequestHeaderSchema.parse({});
+      const removed: { roomId: string } = Rooms_deleteRequestPathSchema.parse({ roomId: "r1" });
+      const page: { data: Room[]; nextCursor?: string | null } = ListRoomsResponseSchema.parse({ data: [] });
+      const created: Room | { roomId: string } = CreateRoomResponseSchema.parse({ roomId: "r1" });
+      const body: Room = CreateRoomRequestBodySchema.parse({ roomNumber: 1 });
+      const alias: Room = createRoomRequestBody.parse({ roomNumber: 1 });
+      void [query, path, header, removed, page, created, body, alias];
+    `,
+    );
+
+    const compiler = [
+      resolve(import.meta.dirname, "../node_modules/typescript/bin/tsc"),
+      resolve(import.meta.dirname, "../../../node_modules/typescript/bin/tsc"),
+    ].find((path) => existsSync(path));
+
+    assert.ok(compiler);
+
+    execFileSync(process.execPath, [
+      compiler,
+      "--ignoreConfig",
+      "--noEmit",
+      "--strict",
+      "--skipLibCheck",
+      "--target",
+      "ES2022",
+      "--module",
+      "ESNext",
+      "--moduleResolution",
+      "bundler",
+      resolve(directory, "consumer.ts"),
+    ]);
+
+    const schemas = await import(pathToFileURL(outputPath).href);
+
+    assert.deepEqual(schemas.ListRoomsRequestQuerySchema.parse({ tags: [], guestCount: 2 }), {
+      tags: [],
+      guestCount: 2,
+    });
+
+    assert.throws(() => schemas.ListRoomsRequestQuerySchema.parse({ tags: [], guestCount: 0 }));
+    assert.throws(() => schemas.ListRoomsRequestPathSchema.parse({ hotel_id: "h1" }));
+    assert.throws(() => schemas.ListRoomsResponseSchema.parse({ data: [{ room_number: 1 }] }));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+void test("camelCase rejects two parameters that become the same name", () => {
+  const failure = camelCaseFailureFor({
+    openapi: "3.1.0",
+    info: document.info,
+    paths: {
+      "/users": {
+        get: {
+          operationId: "listUsers",
+          parameters: [
+            { name: "user_id", in: "query", schema: { type: "string" } },
+            { name: "userId", in: "query", schema: { type: "string" } },
+          ],
+          responses: { "204": { description: "None" } },
+        },
+      },
+    },
+    components: { schemas: {} },
+  });
+
+  assert.equal(
+    failure.message,
+    "GET /users: user_id and userId both become userId in query parameters",
+  );
+});
+
 const middlewareDocument = {
   openapi: "3.1.0",
   info: { title: "Items", version: "1" },
@@ -2059,8 +2358,8 @@ void test("validation middleware is generated only when requested", () => {
   // A body that only references a component reuses the component's export.
   assert.equal(table.match(/"request": \(\) => Item,/g)?.length, 1);
   assert.equal(table.match(/"application\/json": \(\) => Item,/g)?.length, 1);
-  // Other request bodies reuse their `<operationId>RequestBody` export.
-  assert.match(table, /"request": \(\) => createItemRequestBody,/);
+  // Other request bodies reuse their `<OperationId>RequestBodySchema` export.
+  assert.match(table, /"request": \(\) => CreateItemRequestBodySchema,/);
   // Only the inline 4XX and default response schemas are compiled for the middleware.
   assert.equal(table.match(/z\.compile/g)?.length, 2);
 });

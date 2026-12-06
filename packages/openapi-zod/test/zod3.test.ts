@@ -120,7 +120,35 @@ const parityDocument = {
             },
           },
         },
-        responses: { "201": { description: "Created" } },
+        responses: {
+          "201": {
+            description: "Created",
+            content: { "application/json": { schema: { $ref: "#/components/schemas/Pet" } } },
+          },
+        },
+      },
+      get: {
+        operationId: "listPets",
+        parameters: [
+          { name: "limit", in: "query" as const, schema: { type: "integer", minimum: 1 } },
+          { name: "status", in: "query" as const, required: true, schema: { type: "string" } },
+        ],
+        responses: {
+          "200": {
+            description: "Pets",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["data"],
+                  properties: {
+                    data: { type: "array", items: { $ref: "#/components/schemas/Pet" } },
+                  },
+                },
+              },
+            },
+          },
+        },
       },
     },
   },
@@ -414,6 +442,16 @@ const parityCases: ReadonlyArray<readonly [string, unknown, boolean]> = [
   ["createPetRequestBody", { a: "x", pet: { petType: "dog", bark: true } }, true],
   ["createPetRequestBody", { a: "x", pet: { petType: "dog" } }, false],
   ["createPetRequestBody", { pet: { petType: "dog", bark: true } }, false],
+  ["CreatePetRequestBodySchema", { a: "x", pet: { petType: "dog", bark: true } }, true],
+  ["CreatePetRequestBodySchema", { a: "x", pet: { petType: "dog" } }, false],
+  ["CreatePetResponseSchema", { petType: "cat", meow: true }, true],
+  ["CreatePetResponseSchema", { petType: "cat", bark: true }, false],
+  ["ListPetsRequestQuerySchema", { status: "open", limit: 2 }, true],
+  ["ListPetsRequestQuerySchema", { status: "open", limit: 0 }, false],
+  ["ListPetsRequestQuerySchema", { limit: 2 }, false],
+  ["ListPetsResponseSchema", { data: [{ petType: "dog", bark: true }] }, true],
+  ["ListPetsResponseSchema", { data: [{ petType: "dog" }] }, false],
+  ["ListPetsResponseSchema", {}, false],
 ];
 
 void test("Zod 3 validators accept and reject the same inputs as Zod 4 validators", async () => {
@@ -445,7 +483,24 @@ void test("Zod 3 output is plain schema expressions that run on Zod 3", async ()
 
   assert.match(
     source,
-    /export const createPetRequestBody = [^;]* as z\.ZodTypeAny as z\.ZodType<NonNullable<operations\["createPet"\]\["requestBody"\]>\["content"\]\["application\/json"\]>;/,
+    /export const CreatePetRequestBodySchema = [^;]* as z\.ZodTypeAny as z\.ZodType<NonNullable<operations\["createPet"\]\["requestBody"\]>\["content"\]\["application\/json"\]>;/,
+  );
+
+  // The earlier request body name stays as a deprecated alias.
+  assert.match(
+    source,
+    /\/\*\* @deprecated Use `CreatePetRequestBodySchema`\. \*\/\nexport const createPetRequestBody = CreatePetRequestBodySchema;/,
+  );
+
+  // A response that only references a component reuses that component's schema.
+  assert.match(
+    source,
+    /export const CreatePetResponseSchema = Pet as z\.ZodTypeAny as z\.ZodType<operations\["createPet"\]\["responses"\]\["201"\]\["content"\]\["application\/json"\]>;/,
+  );
+
+  assert.match(
+    source,
+    /export const ListPetsRequestQuerySchema = z\.object\(\{\n {2}limit: z\.number\(\)\.int\(\)\.min\(1\)\.optional\(\),\n {2}status: z\.string\(\),\n\}\)\.passthrough\(\) as z\.ZodTypeAny as z\.ZodType<NonNullable<operations\["listPets"\]\["parameters"\]\["query"\]>>;/,
   );
 
   // A component declared earlier is referenced by name, a later or recursive one lazily.

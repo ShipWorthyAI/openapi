@@ -70,9 +70,12 @@ are typed with the camelCase `types.ts` in the same directory. The example test 
 client returns. A snake_case API payload does not pass these validators:
 
 ```ts
-import { createHoldRequestBody, ReservationHold } from "./src/generated/reservations/zod-schema";
+import {
+  CreateHoldRequestBodySchema,
+  ReservationHold,
+} from "./src/generated/reservations/zod-schema";
 
-const body = createHoldRequestBody.parse({
+const body = CreateHoldRequestBodySchema.parse({
   slotId: "slot_123",
   projectLocationId: "123",
   seating: { id: "seat_123", name: "Main room", environment: null, attributes: [] },

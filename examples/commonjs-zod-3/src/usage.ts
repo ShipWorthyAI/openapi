@@ -2,6 +2,8 @@ import * as z from "zod";
 import { createPetsApiClient, createPetsApiQueryUtils } from "./generated/pets/client";
 import type { components } from "./generated/pets/types";
 import {
+  ListPetsRequestQuerySchema,
+  ListPetsResponseSchema,
   NewPet,
   OpenApiValidationError,
   onRequestValidation,
@@ -17,6 +19,14 @@ export type AdoptionForm = z.infer<typeof adoptionForm>;
 /** Validators return the generated camelCase types. */
 export function parsePet(value: unknown): components["schemas"]["Pet"] {
   return Pet.parse(value);
+}
+
+/** Each operation exports validators for its parameters and its success response. */
+export function parsePetsPage(query: unknown, response: unknown) {
+  return {
+    query: ListPetsRequestQuerySchema.parse(query),
+    page: ListPetsResponseSchema.parse(response),
+  };
 }
 
 /** A client that validates request and response bodies with the API's field names. */

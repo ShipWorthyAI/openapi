@@ -364,7 +364,7 @@ openapi generate typescript -i openapi.yaml --overlay types.overlay.yaml -o src/
 
 #### `zod` output (`zod-schema.ts`)
 
-The file imports `zod` and `type { components, operations } from "./types"`. It exports one validator per component schema, typed as `z.ZodType<components["schemas"][Name]>`, plus `<operationId>RequestBody` validators for request bodies. During generation, Zod is resolved from the output directory and must be `zod@4.6.7`.
+The file imports `zod` and `type { components, operations } from "./types"`. It exports one validator per component schema, typed as `z.ZodType<components["schemas"][Name]>`, plus validators for each operation's JSON request body, parameters, and JSON success response, such as `CreatePetRequestBodySchema`, `ListPetsRequestQuerySchema`, and `ListPetsResponseSchema`. See [operation validators](../openapi-zod/README.md#operation-validators). During generation, Zod is resolved from the output directory and must be `zod@4.6.7`.
 
 With `--zod-version 3`, the file holds plain Zod 3 schemas such as `z.object({ ... })` instead, and the Zod found from the output directory must satisfy `^3.23.8`. Use it in a package that depends on Zod 3. See [Zod 3 output](../openapi-zod/README.md#zod-3-output).
 

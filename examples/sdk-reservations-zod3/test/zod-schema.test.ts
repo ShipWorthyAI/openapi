@@ -1,6 +1,9 @@
 import { expect, it } from "vitest";
 import * as z from "zod";
 import {
+  GetAvailabilityRequestQuerySchema,
+  GetAvailabilityResponseSchema,
+  GetReservationsResponseSchema,
   OpenApiValidationError,
   onRequestValidation,
   ProblemResponse,
@@ -38,6 +41,23 @@ it("reports the selected discriminator branch's issues", () => {
   expect(result.success ? [] : result.error.issues.map((issue) => issue.path)).toContainEqual([
     "authUrl",
   ]);
+});
+
+it("validates an operation's query parameters and success response", () => {
+  const query = { projectLocationIds: ["12"], guests: 2 };
+  expect(GetAvailabilityRequestQuerySchema.parse(query)).toEqual(query);
+  expect(GetAvailabilityRequestQuerySchema.safeParse({ guests: 2 }).success).toBe(false);
+
+  expect(
+    GetAvailabilityRequestQuerySchema.safeParse({ projectLocationIds: ["12"], guests: 0 }).success,
+  ).toBe(false);
+
+  expect(GetAvailabilityResponseSchema.parse({ data: [] })).toEqual({ data: [] });
+  expect(GetAvailabilityResponseSchema.safeParse({}).success).toBe(false);
+
+  const page = { data: [], nextCursor: null };
+  expect(GetReservationsResponseSchema.parse(page)).toEqual(page);
+  expect(GetReservationsResponseSchema.safeParse({ nextCursor: 1 }).success).toBe(false);
 });
 
 it("validates request bodies with the API's field names", async () => {

@@ -21,6 +21,18 @@ import { ReservationGuest } from "@shipworthy/example-sdk-reservations-zod3/zod-
 const form = z.object({ guest: ReservationGuest, notes: z.string().max(500) });
 ```
 
+Each operation also exports validators for its request body, parameters, and success response:
+
+```ts
+import {
+  GetAvailabilityRequestQuerySchema,
+  GetAvailabilityResponseSchema,
+} from "@shipworthy/example-sdk-reservations-zod3/zod-schema";
+
+const query = GetAvailabilityRequestQuerySchema.parse({ projectLocationIds: ["12"], guests: 2 });
+const availability = GetAvailabilityResponseSchema.parse(response);
+```
+
 The script also passes `--camel-case`, `--wire-types`, and `--validation-middleware`. The
 validators check the camelCase shapes in `types.ts`, and the exported `onRequestValidation` and
 `onResponseValidation` middleware check the API's field names.

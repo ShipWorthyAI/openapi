@@ -52,6 +52,10 @@ const reservedWords = new Set([
 
 const identifier = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
+export function isIdentifier(name: string): boolean {
+  return identifier.test(name);
+}
+
 /** Reject names that cannot be emitted as `export const` bindings. */
 export const assertExportName = Effect.fnUntraced(function* (
   name: string,

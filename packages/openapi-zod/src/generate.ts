@@ -1,5 +1,6 @@
 import {
   camelCaseSchema,
+  collidingProperties,
   ParsedDiscriminator,
   ParsedSchema,
   propertyName,
@@ -41,7 +42,7 @@ import {
   zod3MiddlewareNames,
   type MiddlewareOperationSource,
 } from "./middleware.ts";
-import { assertExportName } from "./names.ts";
+import { assertExportName, isIdentifier } from "./names.ts";
 import { definitionName, resolveDocumentRef } from "./refs.ts";
 import type { OperationRoute } from "./routes.ts";
 import { checkZod3, loadZod, type ZodVersion } from "./zod.ts";
@@ -108,8 +109,9 @@ const keywords = new Set<string>([
 ]);
 
 /**
- * One module: compiled Zod schemas for each component schema and each JSON
- * request body (`<operationId>RequestBody`), plus the shared JSON Schema they use.
+ * One module: compiled Zod schemas for each component schema and, per operation, its JSON
+ * request body, its parameters by location, and its JSON success response, plus the shared
+ * JSON Schema they use.
  */
 export type ZodSource = string;
 
@@ -120,6 +122,8 @@ interface SchemaExport {
   types: "components" | "operations";
   /** TypeScript type that the validator parses to. */
   type: string;
+  /** A deprecated second export name, kept so existing imports keep working. */
+  alias?: string;
   expression?: string;
   discriminatorDiagnostics?: DiscriminatorDiagnostics;
 }
@@ -1205,6 +1209,13 @@ function definitionsBlock(name: string, definitions: ReadonlyMap<string, JsonSch
   return `const ${name}: Record<${keys}, z.core.JSONSchema.JSONSchema> = {\n${indent(values, 2)},\n};`;
 }
 
+/** The deprecated second name of an export, declared after it. */
+function aliasSource({ name, alias }: SchemaExport): string {
+  return alias === undefined
+    ? ""
+    : `\n\n/** @deprecated Use \`${name}\`. */\nexport const ${alias} = ${name};`;
+}
+
 function renderSource(
   entries: readonly SchemaExport[],
   definitions: ReadonlyMap<string, JsonSchema>,
@@ -1442,13 +1453,14 @@ const zod3Source = Effect.fnUntraced(function* (
 
   const exports = yield* Effect.forEach(
     entries,
-    Effect.fnUntraced(function* ({ name, schema, types, type, discriminatorDiagnostics }) {
+    Effect.fnUntraced(function* (entry) {
+      const { name, schema, types, type, discriminatorDiagnostics } = entry;
       yield* schemaDefinitions(schema, definitions);
       const expression = yield* zod3Expression(schema, name, exportContext);
       if (types === "components") declared.add(name);
       const validator = yield* withDiscriminatorIssues(expression, discriminatorDiagnostics);
       // The inferred type is erased first, so the assertion holds whatever the schema infers.
-      return `export const ${name} = ${validator} as z.ZodTypeAny as z.ZodType<${type}>;`;
+      return `export const ${name} = ${validator} as z.ZodTypeAny as z.ZodType<${type}>;${aliasSource(entry)}`;
     }),
   );
 
@@ -1560,13 +1572,18 @@ const source = Effect.fnUntraced(function* (
 
   yield* Effect.forEach(
     entries,
-    Effect.fnUntraced(function* ({ name }) {
-      yield* assertExportName(name, blocked);
+    ({ name, alias }) =>
+      Effect.forEach(
+        alias === undefined ? [name] : [name, alias],
+        Effect.fnUntraced(function* (name) {
+          yield* assertExportName(name, blocked);
 
-      if (seen.has(name))
-        return yield* new ZodGenerationError({ message: `${name}: Duplicate schema export` });
-      seen.add(name);
-    }),
+          if (seen.has(name))
+            return yield* new ZodGenerationError({ message: `${name}: Duplicate schema export` });
+          seen.add(name);
+        }),
+        { discard: true },
+      ),
     { discard: true },
   );
 
@@ -1576,7 +1593,8 @@ const source = Effect.fnUntraced(function* (
 
   const exports = yield* Effect.forEach(
     entries,
-    Effect.fnUntraced(function* ({ name, schema, type, expression, discriminatorDiagnostics }) {
+    Effect.fnUntraced(function* (entry) {
+      const { name, schema, type, expression, discriminatorDiagnostics } = entry;
       const defs = yield* schemaDefinitions(schema, definitions);
       const names = Array.map(defs, ([definition]) => definition);
       yield* compileExport(z, name, schemaRoot(schema, defs));
@@ -1587,7 +1605,7 @@ const source = Effect.fnUntraced(function* (
         discriminatorDiagnostics,
       );
 
-      return `export const ${name} = ${validator} as z.ZodType<${type}>;`;
+      return `export const ${name} = ${validator} as z.ZodType<${type}>;${aliasSource(entry)}`;
     }),
   );
 
@@ -1652,6 +1670,178 @@ const requestBodySchema = Effect.fnUntraced(function* (
     });
 
   return content.value.schema;
+});
+
+/** The operations that produce exports and middleware validators, each with its id. */
+function routedOperations(
+  model: ParsedService,
+  routes: Record<string, OperationRoute>,
+): ReadonlyArray<readonly [string, ParsedOperation]> {
+  return Array.filterMap(model.operations, (operation) =>
+    operation.operationId !== undefined && Record.has(routes, operation.operationId)
+      ? Result.succeed([operation.operationId, operation] as const)
+      : Result.failVoid,
+  );
+}
+
+/** The export-name prefix of an operation: its id capitalized, as `types.ts` names its root type. */
+function operationName(id: string): string {
+  const name = pipe(id, String.capitalize, String.replace(/[^a-zA-Z\d_$]/g, "_"));
+  return /^\d/.test(name) ? `_${name}` : name;
+}
+
+function requestBodyExport(id: string): string {
+  return `${operationName(id)}RequestBodySchema`;
+}
+
+/** Each parameter location: its `ParsedRequest` field, its `types.ts` key, and its export name. */
+const parameterLocations = [
+  { field: "path", key: "path", part: "Path" },
+  { field: "query", key: "query", part: "Query" },
+  { field: "headers", key: "header", part: "Header" },
+  { field: "cookie", key: "cookie", part: "Cookie" },
+] as const;
+
+/** An object schema for the parameters of one location, keyed as `types.ts` keys them. */
+function parametersSchema(parameters: readonly ParsedParameter[], camelCase: boolean): JsonSchema {
+  const required = pipe(
+    parameters,
+    Array.filter((parameter) => parameter.in === "path" || parameter.required),
+    Array.map((parameter) => propertyName(parameter.name, camelCase)),
+  );
+
+  return {
+    type: "object",
+    properties: Record.fromEntries(
+      Array.map(
+        parameters,
+        (parameter) =>
+          [
+            propertyName(parameter.name, camelCase),
+            // A parameter without a schema is a string, as in `types.ts`.
+            parameter.schema ?? { type: "string" },
+          ] as const,
+      ),
+    ),
+    ...(required.length > 0 ? { required } : {}),
+  };
+}
+
+interface SuccessContent {
+  readonly code: string;
+  /** The media type as the document spells it, which is its key in `types.ts`. */
+  readonly mediaType: string;
+  readonly schema: ParsedSchema;
+}
+
+/** The JSON bodies an operation documents for its 2xx responses. */
+function successContents(operation: ParsedOperation): readonly SuccessContent[] {
+  return pipe(
+    operation.responses,
+    Array.filter((response) => /^2(?:\d\d|XX)$/i.test(response.code)),
+    Array.flatMap((response) =>
+      pipe(
+        response.contents,
+        Array.filterMap((content) =>
+          content.schema !== undefined && isValidatedMediaType(mediaTypeEssence(content.mediaType))
+            ? Result.succeed({
+                code: response.code,
+                mediaType: content.mediaType,
+                schema: content.schema,
+              })
+            : Result.failVoid,
+        ),
+        Array.dedupeWith((a, b) => mediaTypeEssence(a.mediaType) === mediaTypeEssence(b.mediaType)),
+      ),
+    ),
+  );
+}
+
+/**
+ * The exports of one operation: its JSON request body, its parameters by location, and its
+ * JSON success response. `camelCase` renames parameters as `types.ts` does.
+ */
+const operationExports = Effect.fnUntraced(function* (
+  model: ParsedService,
+  operation: ParsedOperation,
+  id: string,
+  camelCase: boolean,
+): Effect.fn.Return<readonly SchemaExport[], ZodGenerationError> {
+  const location = `${operation.method} ${operation.path}`;
+  const name = operationName(id);
+  const operationType = `operations[${yield* encodeJson(id)}]`;
+  const body = yield* requestBodySchema(operation);
+  const alias = `${id}RequestBody`;
+
+  const bodies: readonly SchemaExport[] =
+    body === undefined
+      ? []
+      : [
+          {
+            name: requestBodyExport(id),
+            // The name request bodies had before the other operation exports existed.
+            ...(isIdentifier(alias) ? { alias } : {}),
+            types: "operations",
+            type: `NonNullable<${operationType}["requestBody"]>["content"]["application/json"]`,
+            schema: yield* normalize(model, body, location),
+            discriminatorDiagnostics: yield* discriminatorDiagnostics(body, location),
+          },
+        ];
+
+  const parameters = yield* Effect.forEach(
+    Array.filter(parameterLocations, ({ field }) => operation.request[field].length > 0),
+    Effect.fnUntraced(function* ({ field, key, part }: (typeof parameterLocations)[number]) {
+      return {
+        name: `${name}Request${part}Schema`,
+        types: "operations",
+        type: `NonNullable<${operationType}["parameters"]["${key}"]>`,
+        schema: yield* normalize(
+          model,
+          parametersSchema(operation.request[field], camelCase),
+          `${location}/parameters/${key}`,
+        ),
+      } satisfies SchemaExport;
+    }),
+  );
+
+  const contents = yield* Effect.forEach(
+    successContents(operation),
+    Effect.fnUntraced(function* (content) {
+      return {
+        ...content,
+        type: `${operationType}["responses"][${yield* encodeJson(content.code)}]["content"][${yield* encodeJson(content.mediaType)}]`,
+      };
+    }),
+  );
+
+  if (!Array.isReadonlyArrayNonEmpty(contents)) return [...bodies, ...parameters];
+  const first = Array.headNonEmpty(contents);
+  const single = contents.length === 1;
+  const responsePath = `${location}/responses`;
+  const firstPath = `${responsePath}/${first.code}/content/${first.mediaType}`;
+
+  const response: SchemaExport = {
+    name: `${name}ResponseSchema`,
+    types: "operations",
+    type: pipe(
+      contents,
+      Array.map((content) => content.type),
+      Array.join(" | "),
+    ),
+    // Several success bodies validate as any one of them.
+    schema: single
+      ? yield* normalize(model, first.schema, firstPath)
+      : yield* normalize(
+          model,
+          { anyOf: Array.map(contents, (content) => content.schema) },
+          responsePath,
+        ),
+    discriminatorDiagnostics: single
+      ? yield* discriminatorDiagnostics(first.schema, firstPath)
+      : undefined,
+  };
+
+  return [...bodies, ...parameters, response];
 });
 
 /** The component `schema` only references, ignoring annotations, if any. */
@@ -1726,12 +1916,8 @@ const middlewareOperations = Effect.fnUntraced(function* (
   reuseExports: boolean,
 ): Effect.fn.Return<readonly MiddlewareOperation[], ZodGenerationError> {
   return yield* Effect.forEach(
-    Array.filter(
-      model.operations,
-      (operation) =>
-        operation.operationId !== undefined && Record.has(routes, operation.operationId),
-    ),
-    Effect.fnUntraced(function* (operation: ParsedOperation) {
+    routedOperations(model, routes),
+    Effect.fnUntraced(function* ([id, operation]) {
       const location = `${operation.method} ${operation.path}`;
       const schema = yield* requestBodySchema(operation);
 
@@ -1739,7 +1925,7 @@ const middlewareOperations = Effect.fnUntraced(function* (
         schema === undefined
           ? undefined
           : reuseExports && referencedComponent(model, schema) === undefined
-            ? { export: `${operation.operationId}RequestBody` }
+            ? { export: requestBodyExport(id) }
             : yield* bodyValidator(
                 model,
                 schema,
@@ -1776,6 +1962,8 @@ const checkDocument = Effect.fnUntraced(function* (
 
 interface CompileOptions {
   readonly zodVersion: ZodVersion;
+  /** Whether `model` was renamed to camelCase, so parameter names are renamed to match. */
+  readonly camelCase: boolean;
   readonly outputPath?: string;
   /**
    * Emit validation middleware for this model. Pass the model being compiled when its field
@@ -1802,28 +1990,9 @@ const compile = Effect.fnUntraced(function* (
     discriminatorDiagnostics: diagnostics,
   }));
 
-  const operations = yield* Effect.forEach(
-    model.operations,
-    Effect.fnUntraced(function* (operation): Effect.fn.Return<
-      SchemaExport | undefined,
-      ZodGenerationError
-    > {
-      const id = operation.operationId;
-      if (!id || !Record.has(routes, id)) return;
-      const location = `${operation.method} ${operation.path}`;
-      const schema = yield* requestBodySchema(operation);
-      if (schema === undefined) return;
-      const idLiteral = yield* encodeJson(id);
-
-      return {
-        name: `${id}RequestBody`,
-        types: "operations",
-        type: `NonNullable<operations[${idLiteral}]["requestBody"]>["content"]["application/json"]`,
-        schema: yield* normalize(model, schema, location),
-        discriminatorDiagnostics: yield* discriminatorDiagnostics(schema, location),
-      };
-    }),
-  ).pipe(Effect.map(Array.filter(Predicate.isNotUndefined)));
+  const operations = yield* Effect.forEach(routedOperations(model, routes), ([id, operation]) =>
+    operationExports(model, operation, id, options.camelCase),
+  ).pipe(Effect.map(Array.flatten));
 
   const wire = options.middleware;
   if (wire === undefined)
@@ -1876,19 +2045,53 @@ const assertNoCamelCaseCollisions = Effect.fnUntraced(function* (
       : undefined;
   };
 
+  const exported = Array.map(routedOperations(model, routes), ([, operation]) => operation);
+
   const roots = [
     ...Array.map(
       Record.toEntries(model.components.schemas),
       ([name, schema]) => [componentRef(name), schema] as const,
     ),
-    ...Array.filterMap(model.operations, (operation) => {
-      const schema = exportedRequestBody(operation, routes);
+    ...Array.flatMap(exported, (operation) => {
+      const body = exportedRequestBody(operation, routes);
 
-      return schema === undefined
-        ? Result.failVoid
-        : Result.succeed([`${operation.method} ${operation.path}`, schema] as const);
+      return Array.map(
+        [
+          ...(body === undefined ? [] : [body]),
+          ...Array.flatMap(parameterLocations, ({ field }) =>
+            Array.filterMap(operation.request[field], (parameter) =>
+              parameter.schema === undefined ? Result.failVoid : Result.succeed(parameter.schema),
+            ),
+          ),
+          ...Array.map(successContents(operation), (content) => content.schema),
+        ],
+        (schema) => [`${operation.method} ${operation.path}`, schema] as const,
+      );
     }),
   ];
+
+  yield* Effect.forEach(
+    exported,
+    (operation) =>
+      Effect.forEach(
+        parameterLocations,
+        Effect.fnUntraced(function* ({ field, key }: (typeof parameterLocations)[number]) {
+          const collision = collidingProperties(
+            Array.map(operation.request[field], (parameter) => parameter.name),
+            true,
+          );
+
+          if (!collision) return;
+          const [a, b] = collision;
+
+          return yield* new ZodGenerationError({
+            message: `${operation.method} ${operation.path}: ${a} and ${b} both become ${propertyName(a, true)} in ${key} parameters`,
+          });
+        }),
+        { discard: true },
+      ),
+    { discard: true },
+  );
 
   yield* Effect.forEach(
     roots,
@@ -2004,11 +2207,12 @@ export const zodSources = Effect.fn("zodSources")(function* (
 ): Effect.fn.Return<ZodSource, ZodGenerationError> {
   const compileOptions: CompileOptions = {
     zodVersion: options.zodVersion ?? 4,
+    camelCase: false,
     outputPath: options.outputPath,
     middleware: options.validationMiddleware ? document : undefined,
   };
 
   if (!options.camelCase) return yield* compile(document, routes, compileOptions);
   yield* assertNoCamelCaseCollisions(document, routes);
-  return yield* compile(camelCaseModel(document), routes, compileOptions);
+  return yield* compile(camelCaseModel(document), routes, { ...compileOptions, camelCase: true });
 });

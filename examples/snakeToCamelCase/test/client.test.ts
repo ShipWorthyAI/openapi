@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import type { components as WireComponents } from "../src/generated/reservations/wire-types.ts";
 import {
-  createHoldRequestBody,
+  CreateHoldRequestBodySchema,
   ReservationHold,
 } from "../src/generated/reservations/zod-schema.ts";
 import {
@@ -138,7 +138,7 @@ it("uses camelCase with the sanitized reservations OpenAPI document", async () =
   expect(reservation.externalUrl).toBe("https://provider.example.test/resv_123");
   expect(reservation.cashBackPercent).toBe(30);
 
-  const holdBody = createHoldRequestBody.parse({
+  const holdBody = CreateHoldRequestBodySchema.parse({
     slotId: "slot_123",
     projectLocationId: "123",
     seating,
@@ -164,7 +164,7 @@ it("uses camelCase with the sanitized reservations OpenAPI document", async () =
     guests: 2,
   });
 
-  expect(createHoldRequestBody.safeParse(wireBody).success).toBe(false);
+  expect(CreateHoldRequestBodySchema.safeParse(wireBody).success).toBe(false);
 
   expect(ReservationHold.parse(hold)).toEqual(hold);
   expect(hold.projectLocationId).toBe("123");
