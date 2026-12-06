@@ -1,6 +1,6 @@
 {
   "name": "@shipworthy/openapi-transformer",
-  "version": "1.1.2",
+  "version": "1.2.0",
   "description": "Decode a bundled OpenAPI object into the ParsedService HTTP meta model.",
   "license": "MIT",
   "repository": {
